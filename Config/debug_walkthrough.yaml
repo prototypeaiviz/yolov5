@@ -1,0 +1,82 @@
+# Settings for segment/debug_walkthrough.py: understand YOLOv5-seg and our changes.
+# Guide: docs/debug_guide_yolov5_seg.md
+# Run from the repo root:  WANDB_MODE=disabled ~/venv/generic_env/bin/python segment/debug_walkthrough.py
+#   mode walkthrough: one batch through 6 stages, pdb pause after each (type c to continue)
+#   mode compare:     the same val images through every model of one compare set (pictures + table)
+
+environment:
+  cuda_launch_blocking: "0"
+
+mode: "walkthrough"  # walkthrough = one batch, 6 stages, pdb pauses; compare = same images through a set of models
+data_yaml: "/media/mostafahaggag/D/Data/bismart/dataset_two_classes_v01_product_only/bismart_product_only.yaml"  # laptop, 1 class
+# 2 classes: "/media/mostafahaggag/D/Data/bismart/dataset_two_classes_v01/bismart_2cls_laptop.yaml"
+device: "0"
+seed: 0
+
+# ---- mode walkthrough ----
+variant: "l1_640_proto2x"  # start basic; name from variants below: its best.pt + its training settings (opt.yaml)
+                   # "" = use the manual settings below (e.g. a training start from yolov5s-seg.pt)
+split: "train"     # train or val
+augment: true      # mosaic, scale, flips, HSV as in training; false = plain letterbox
+batch_size: 2
+shuffle: false     # false = same images every run
+conf_thres: 0.25   # stage 6 NMS
+iou_thres: 0.45
+max_det: 1000
+mask_thres: 0.5
+pause: true        # stop in pdb after each stage (type c to continue); false = run straight through
+# manual settings (only used with variant: "")
+weights: "yolov5s-seg.pt"
+cfg: "models/segment/yolov5s-seg-proto2x.yaml"  # "" = architecture stored in weights
+hyp: "Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml"
+imgsz: 1152        # long side of fixed_shape
+fixed_shape: [704, 1152]  # [height, width]; [] = square imgsz
+mask_ratio: 2      # train.py --mask-ratio (2 for proto2x)
+overlap: true      # false = train.py --no-overlap (one mask per object: full cavity masks)
+
+# ---- mode compare ----
+compare:
+  set: "ladder"    # name from compare_sets below
+  split: "val"
+  n_images: 12     # first N val images (no augmentation), same images for every model
+  conf_thres: 0.25
+  iou_thres: 0.45
+  max_det: 1000
+  mask_thres: 0.55 # same as the reports
+  zoom: 1.6        # right side of each picture: the object nearest the centre, box = 1.6 x its size
+  save_protos: true  # protos_<variant>.jpg: the prototype masks of the first image
+  timing_runs: 10
+
+compare_sets:      # each list: models that differ in one change, in order
+  ladder: [l1_640_proto2x, l2_640_scale0p25, l3_640x1248, l4_640x1248_mosaic, l5_640x1248_e200, l6_704x1152_e200, l7_704x1152_scale0p25]
+  proto2x: [p0_640x1248_standard_proto, l4_640x1248_mosaic]          # same run, only the prototype upsample differs
+  proto_types: [pv_proto2x_e200, pv_proto2x_dw_e200]                   # transposed conv vs bilinear + depthwise
+  nm64: [l1_640_proto2x, pv_nm64]                                     # 32 vs 64 prototypes
+  loss: [l1_640_proto2x, ls_seggain1p5, ls_dice1p0, ls_maskmax96]     # loss changes: all within noise
+  shape: [s0_640_mosaic, l4_640x1248_mosaic, s1_704x1152_e100]        # square vs the 2 rectangles, mosaic, 100 epochs
+  size: [l4_640x1248_mosaic, m_640x1248_mosaic]                       # yolov5s vs yolov5m
+  seed: [l6_704x1152_e200, sd_704x1152_e200_seed1]                    # same settings, other seed = noise level
+  best: [l6_704x1152_e200, l7_704x1152_scale0p25]
+
+results_root: "/media/mostafahaggag/D/Data/Results_yolo"
+variants:          # run = training folder under results_root (with opt.yaml and weights/best.pt);
+                   # mask_map = Torch mask mAP50-95 on the full val set (docs/experiments_results_all.md)
+  l1_640_proto2x: {run: v18_yolov5_9_11/v18_yolov5s_seg_640_nomosaic_proto2x, mask_map: 0.8327, note: "640 square, no mosaic, proto2x, 100 ep (reference)"}
+  l2_640_scale0p25: {run: results_18/run_latest_update_18_november/v17_yolov5s_seg_640_nomosaic_proto2x_sgd_linear_scale0p25_e100, mask_map: 0.8459, note: "+ scale 0.25"}
+  l3_640x1248: {run: results_18/run_latest_update_18_november/v17_yolov5s_seg_640x1248_nomosaic_proto2x_sgd_linear_e100, mask_map: 0.8590, note: "fixed_shape 640x1248 (scale 0.5)"}
+  l4_640x1248_mosaic: {run: results_18/run_latest_update_18_november/v17_yolov5s_seg_640x1248_mosaic_proto2x_sgd_linear_e100, mask_map: 0.8693, note: "640x1248 + mosaic"}
+  l5_640x1248_e200: {run: results_20_nov/yolo/v17_yolov5_results_20_NOV/v17_yolov5s_seg_640x1248_mosaic_proto2x_sgd_linear_e200, mask_map: 0.8898, note: "+ 200 epochs"}
+  l6_704x1152_e200: {run: results_night_friday/v17_yolov5s_seg_704x1152_mosaic_/v17_yolov5s_seg_704x1152_mosaic_proto2x_sgd_linear_e200, mask_map: 0.9027, note: "704x1152, 200 ep (run 18)"}
+  l7_704x1152_scale0p25: {run: results_night_friday/v17_yolov5s_seg_704x1152_mosaic_/v17_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_sgd_linear_e200, mask_map: 0.9070, note: "+ scale 0.25 (run 19, best)"}
+  p0_640x1248_standard_proto: {run: results_20_nov/yolo/v17_yolov5_results_20_NOV/v17_yolov5s_seg_640x1248_mosaic_sgd_linear_e100, mask_map: 0.8482, note: "original Proto (stride 4), mask_ratio 4"}
+  pv_proto2x_e200: {run: results_10_11/v18_yolov5_results10_11/v18_yolov5s_seg_640_nomosaic_proto2x_e200, mask_map: 0.8614, note: "proto2x = ConvTranspose 2x2, 640, 200 ep"}
+  pv_proto2x_dw_e200: {run: results_11_11/v18_yolov5_late_night/v18_yolov5s_seg_640_nomosaic_proto2x_dw_e200, mask_map: 0.8518, note: "proto2x-dw = bilinear + depthwise 3x3, 640, 200 ep"}
+  pv_nm64: {run: results_18/run_latest_update_18_november/v17_yolov5s_seg_640_nomosaic_proto2x_sgd_linear_nm64_e100, mask_map: null, note: "64 prototypes instead of 32"}
+  ls_seggain1p5: {run: results_18/run_latest_update_18_november/v17_yolov5s_seg_640_nomosaic_proto2x_sgd_linear_seggain1p5_e100, mask_map: 0.8311, note: "seg_gain 1.5"}
+  ls_dice1p0: {run: results_18/run_latest_update_18_november/v17_yolov5s_seg_640_nomosaic_proto2x_sgd_linear_dice1p0_e100, mask_map: 0.8313, note: "BCE + Dice (dice_gain 1.0)"}
+  ls_maskmax96: {run: results_18/run_latest_update_18_november/v17_yolov5s_seg_640_nomosaic_proto2x_sgd_linear_maskmax96_e100, mask_map: 0.8311, note: "mask_max 96"}
+  s0_640_mosaic: {run: results_20_nov/yolo/v17_yolov5_results_20_NOV/v17_yolov5s_seg_640_mosaic_proto2x_sgd_linear_e100, mask_map: 0.8274, note: "square 640 + mosaic"}
+  s1_704x1152_e100: {run: results_20_nov/yolo/v17_yolov5_results_20_NOV/v17_yolov5s_seg_704x1152_mosaic_proto2x_sgd_linear_e100, mask_map: 0.8849, note: "704x1152 + mosaic, 100 ep"}
+  m_640x1248_mosaic: {run: results_20_nov/yolo/v17_yolov5_results_20_NOV/v17_yolov5m_seg_640x1248_mosaic_proto2x_sgd_linear_e100, mask_map: 0.8895, note: "yolov5m"}
+  sd_704x1152_e200_seed1: {run: results_night_friday/v17_yolov5s_seg_704x1152_mosaic_/v17_yolov5s_seg_704x1152_mosaic_proto2x_sgd_linear_e200_seed1, mask_map: 0.9021, note: "run 18 with seed 1"}
+save_dir: ""       # set by the script
