@@ -61,12 +61,17 @@ def stage(name):
 def variant_settings(dw, name):
     """Settings of one trained run, read from its opt.yaml (what train.py really used)."""
     if name not in dw.variants:
+        # this is the experiments that we have set with there values.
+        # like that you can switch very easily
         raise SystemExit(f'Unknown variant {name}; known: {list(dw.variants)}')
     v = dw.variants[name]
+    #location of the run
     run_dir = os.path.join(dw.results_root, v.run)
+    # load the opt of the run
     opt = OmegaConf.load(os.path.join(run_dir, 'opt.yaml'))
     imgsz = opt.imgsz if isinstance(opt.imgsz, int) else max(opt.imgsz)
     fixed_shape = opt.get('fixed_shape', None)
+    # creating the omega conf as i want to create it.
     return OmegaConf.create({
         'name': name,
         'note': v.get('note', ''),
@@ -111,7 +116,11 @@ def build_model(s, nc, device):
     return model
 
 
-def attach_hyp(model, hyp, nc, imgsz, fixed_shape):
+def attach_hyp(model,
+               hyp,
+               nc,
+               imgsz,
+               fixed_shape):
     """Same hyp scaling as segment/train.py before ComputeLoss is created."""
     nl = model.model[-1].nl
     hyp['box'] *= 3 / nl

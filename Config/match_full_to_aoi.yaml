@@ -1,0 +1,43 @@
+# Config for tools/match_full_to_aoi_dataset.py
+# Builds a full-frame dataset that matches a revised AOI-cropped dataset:
+#   - keeps only full-frame images whose name is also in the AOI dataset (same split)
+#   - takes the (revised) AOI labels and maps them back to full-frame coordinates
+#   - writes a CSV report: matched / only_in_aoi / only_in_full_removed
+# The AOI and full-frame source folders are only read, never written.
+
+model_name: MatchFullToAOI
+
+dataset:
+  # Revised AOI-cropped dataset (source of truth for labels). Layout: <split>/images, <split>/labels
+  aoi_root: /media/mostafahaggag/D/Data/bismart/dataset_two_classes_v01
+  aoi_images_dir: images
+  aoi_labels_dir: labels
+  # CSV written by the AOI crop step: split,name,status,aoi_x1,aoi_y1,aoi_x2,aoi_y2,...
+  aoi_manifest: aoi_manifest.csv
+
+  # Full-frame dataset the AOI crops were cut from. Layout: <split>/imgs, <split>/anns
+  full_root: /media/mostafahaggag/D/Data/bismart/2_class_annotations_no_duplicates_2/2_class_annotations
+  full_images_dir: imgs
+
+  # Output (must not exist yet). Layout written: <split>/images, <split>/labels, match_report.csv
+  output_root: /media/mostafahaggag/D/Data/bismart/2_class_annotations_matched_to_v01
+
+  splits: [train, val]
+
+  # Filled at runtime
+  save_path: ""
+
+matching:
+  # Max mean abs pixel difference to accept the manifest AOI box as-is (JPEG re-encoding gives ~3)
+  manifest_max_mean_diff: 6.0
+  # When the manifest box does not fit, locate the crop with cv2.matchTemplate; minimum TM_CCOEFF_NORMED score
+  template_min_score: 0.9
+
+output:
+  # How to put full-frame images in the output: "hardlink" (no extra disk space, same filesystem only) or "copy"
+  image_mode: hardlink
+  # Images in the AOI dataset with no full-frame source: true = add the AOI crop + label unchanged, false = only report them
+  include_aoi_only: true
+  # Number of overlay images (polygons drawn on full frame) saved in the run folder for a visual check
+  n_overlays: 6
+  overlay_width: 900
