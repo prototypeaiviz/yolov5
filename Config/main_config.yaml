@@ -156,6 +156,15 @@ registry:            # segment/experiment_registry.py: one results-sheet row per
       Scope: "Product only (images of the 2-class data)"
       Number of Classes: 1
       Dataset Version: "two_classes_v01"
+    # 2026-12-01: fixed annotations, same images in both (train 2176, val 323)
+    bismart_2cls_full.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v02_full"
+    bismart_2cls_aoi.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v02_aoi"
 
 report:
   summary_csv: "bin/summary.csv"  # one row per report run (Torch and ONNX); empty = do not write
@@ -182,7 +191,7 @@ experiments:         # segment/run_experiments.py: train these one after another
   skip_done: true    # skip training when <project>/<name>/weights/best.pt already exists
   report_torch: true
   report_onnx: false
-  only: [22, 23, 24]  # run numbers to execute (position in the list below, 1 = first); [] = all runs
+  only: [25, 26, 27]  # run numbers to execute (position in the list below, 1 = first); [] = all runs
   runs:
     # 2026-11-13: experiments 1-8 defined. 2026-11-16: 9-10 added. 2026-11-19: 11-17 added. 2026-11-20: 18-20 added. 2026-11-25: 21-24 added (2 classes); only 22-24 execute (21 = overlap masks, cavity with a hole: not wanted) (7 = rconv, out of memory at batch 16).
     # COCO initialization, original LINEAR SGD; ONE change per run, not cumulative.
@@ -486,3 +495,54 @@ experiments:         # segment/run_experiments.py: train these one after another
       oom_batch_sizes: [6, 4]  # see the memory note above run 21
       hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
       extra_args: "--mask-ratio 2 --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # ---- 2026-12-01: fixed annotations, full frames vs AOI crops (runs 25-27), both classes only ----
+    # Runs 22-24 were never trained (dataset_two_classes_v01). They are replaced by 25-27, which use the fixed annotations.
+    # Two datasets with the same images (train 2176, val 323) and the same polygons:
+    #   FULL: 2_class_annotations_matched_to_v01      (full frames; 97 images without a full frame stay AOI crops)
+    #   AOI:  2_class_annotations_matched_to_v01_AOI  (the same images cut to the AOI)
+    # All runs: run 22 settings (run 19 + --no-overlap): 704x1152, mosaic, scale 0.25, proto2x, SGD linear, 200 epochs.
+    # Only the dataset (or mask_max / classes) changes between runs. Check the data_yaml paths on the training PC.
+    # The FULL and AOI val sets have the same objects but different images: to compare the two models on the same
+    # images, also report each best.pt on the other val set (segment/model_report.py, dataset.data_yaml).
+
+    # 25. FULL frames, 2 classes, full cavity masks. Main candidate: the production camera gives full frames.
+    - name: v02full_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01/bismart_2cls_full.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]  # see the memory note above run 21
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 26. Run 25 on the AOI crops: same images and polygons, background outside the AOI removed.
+    # Objects are larger after resizing to 704x1152. Shows how much the crop helps.
+    - name: v02aoi_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_AOI/bismart_2cls_aoi.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 27. Run 25 + mask_max 128 (was 64): up to 360 objects per image, so more matches get a mask loss.
+    # Needs about 6.5 GB at batch 4 (measured 2026-11-25): expect the fallback to batch 6 or 4.
+    - name: v02full_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_maskmax128_proto2x_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01/bismart_2cls_full.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.maskmax128.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
