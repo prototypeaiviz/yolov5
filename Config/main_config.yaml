@@ -165,6 +165,10 @@ registry:            # segment/experiment_registry.py: one results-sheet row per
       Scope: "Product + cavity"
       Number of Classes: 2
       Dataset Version: "two_classes_v02_aoi"
+    bismart_2cls_full_plus_aoi.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v02_full_plus_aoi"
 
 report:
   summary_csv: "bin/summary.csv"  # one row per report run (Torch and ONNX); empty = do not write
@@ -545,4 +549,50 @@ experiments:         # segment/run_experiments.py: train these one after another
       batch_size: 8
       oom_batch_sizes: [6, 4]
       hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.maskmax128.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # ---- 2026-12-01: ideas from the Mask R-CNN sweep (bismart-development-python, Enis, commits to 8300103) ----
+    # Not in `only` yet: start them after runs 25-27, on the dataset that wins (FULL or AOI; change data_yaml).
+
+    # 28. Run 25 + vertical flip (flipud 0.5, was 0). Hyp change only; same inference cost.
+    - name: v02full_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_flipud0p5_proto2x_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01/bismart_2cls_full.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.flipud0p5.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 29. Run 25 at 832 x 1344 (aspect 1.62, about 1.4x the pixels of 704 x 1152). Input size gave the largest
+    # gains so far, and objects are small in full frames. Needs a 832 x 1344 ONNX and a C++ timing check (40 ms budget).
+    # About 1.4x the memory: batch 8 will probably not fit on the 10 GB RTX 3080, so start at 6.
+    - name: v02full_2cls_yolov5s_seg_832x1344_mosaic_scale0p25_proto2x_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01/bismart_2cls_full.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x.yaml
+      imgsz: 1344
+      fixed_shape: [832, 1344]
+      epochs: 200
+      batch_size: 6
+      oom_batch_sizes: [4, 2]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 30. Run 25 trained on FULL + AOI together: each train image appears twice (full frame and AOI crop, same
+    # polygons), so the model sees two real compression levels. Val = FULL val, the same as run 25: compare directly.
+    # Twice the images per epoch: about 2x the training time of run 25.
+    - name: v02fullaoi_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01/bismart_2cls_full_plus_aoi.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
       extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
