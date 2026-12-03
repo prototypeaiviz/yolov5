@@ -169,6 +169,15 @@ registry:            # segment/experiment_registry.py: one results-sheet row per
       Scope: "Product + cavity"
       Number of Classes: 2
       Dataset Version: "two_classes_v02_full_plus_aoi"
+    # 2026-12-03: group split (no near-duplicates across train/val), cleaned labels (train 2174, val 325)
+    bismart_2cls_full_groupsplit.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v03_full_groupsplit"
+    bismart_2cls_aoi_groupsplit.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v03_aoi_groupsplit"
 
 report:
   summary_csv: "bin/summary.csv"  # one row per report run (Torch and ONNX); empty = do not write
@@ -195,7 +204,7 @@ experiments:         # segment/run_experiments.py: train these one after another
   skip_done: true    # skip training when <project>/<name>/weights/best.pt already exists
   report_torch: true
   report_onnx: false
-  only: [25, 26, 27]  # run numbers to execute (position in the list below, 1 = first); [] = all runs
+  only: [31, 32, 33]  # run numbers to execute (position in the list below, 1 = first); [] = all runs
   runs:
     # 2026-11-13: experiments 1-8 defined. 2026-11-16: 9-10 added. 2026-11-19: 11-17 added. 2026-11-20: 18-20 added. 2026-11-25: 21-24 added (2 classes); only 22-24 execute (21 = overlap masks, cavity with a hole: not wanted) (7 = rconv, out of memory at batch 16).
     # COCO initialization, original LINEAR SGD; ONE change per run, not cumulative.
@@ -595,4 +604,51 @@ experiments:         # segment/run_experiments.py: train these one after another
       batch_size: 8
       oom_batch_sizes: [6, 4]
       hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # ---- 2026-12-03: group split (no near-duplicates across train/val) + cleaned labels ----
+    # The old split had 265 of 323 val images almost identical to a train image (same blister captured again),
+    # so the val mAP of runs 25-27 is too optimistic. New split: tools/make_group_split.py (whole groups of
+    # near-duplicates and augmented copies go to one side), train 2174, val 325, 0 val images with a near-identical
+    # train image. Labels of the FULL group split were cleaned in dataset_viewer (double polygons, cavity inside
+    # cavity). AOI group split: rebuild from the cleaned FULL group split (dataset_viewer AOI export) before run 32.
+    # Same settings as run 25. Compare 31-33 only with each other (val set differs from runs 21-30).
+
+    # 31. Run 25 on the FULL group split. New baseline.
+    - name: v03fullgs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_groupsplit/bismart_2cls_full_groupsplit.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 32. Run 31 on the AOI group split (same images and split, cut to the AOI). FULL vs AOI.
+    - name: v03aoigs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_AOI_groupsplit/bismart_2cls_aoi_groupsplit.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 33. Run 31 + mask_max 128 (was 64). Expect the fallback to batch 6 or 4.
+    - name: v03fullgs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_maskmax128_proto2x_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_groupsplit/bismart_2cls_full_groupsplit.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.maskmax128.yaml
       extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
