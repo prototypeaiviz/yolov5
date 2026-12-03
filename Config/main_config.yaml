@@ -28,7 +28,7 @@ map:                 # segment/val.py settings (standard mAP evaluation)
   conf_thres: 0.001
   iou_thres: 0.6
   max_det: 1000       # validation always runs with batch size 1; 1000 because 2-class images have up to 360 objects
-  workers: 8
+  workers: 2          # report runs batch 1: more workers only add RAM (8 workers + report start caused the 2026-12-02 oomd kill)
 
 pixel:               # IoU / precision / recall at a fixed confidence, and timing
   conf_thres: 0.7    # same value for every report (all results so far use 0.7)
@@ -191,7 +191,7 @@ experiments:         # segment/run_experiments.py: train these one after another
   batch_size: 16
   oom_batch_sizes: []  # fixed batch 16 for this comparison; fail on OOM instead of changing the experiment
   device: "0"
-  workers: 8
+  workers: 4         # train loader; val loader in train.py uses 2x this. 8 caused RAM pressure kills (systemd-oomd) with --no-overlap 2-class
   skip_done: true    # skip training when <project>/<name>/weights/best.pt already exists
   report_torch: true
   report_onnx: false
