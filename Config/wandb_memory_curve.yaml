@@ -1,0 +1,17 @@
+# Config for tools/wandb_memory_curve.py
+# Reads the system metrics wandb recorded during a training (every ~15 s) from the local .wandb file and plots RAM
+# over time with the epoch boundaries, to see whether RAM grows epoch after epoch (leak) or only peaks.
+# Works offline: no wandb login needed.
+
+model_name: WandbMemoryCurve
+
+dataset:
+  # Local wandb run file, e.g. wandb/run-20261202_113427-tqk7blem/run-tqk7blem.wandb (run 25 on the training PC)
+  wandb_file: wandb/run-20261202_113427-tqk7blem/run-tqk7blem.wandb
+  save_path: ""  # set at runtime
+
+analysis:
+  # Ignore the first minutes (dataset cache, first epoch warm-up) when fitting the growth per hour
+  skip_minutes: 10
+  # Stats keys to keep: any key that contains one of these words
+  key_words: [memory, swap, proc.cpu.threads]

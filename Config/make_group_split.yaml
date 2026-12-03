@@ -1,0 +1,54 @@
+# Config for tools/make_group_split.py
+# Makes a new train/val split in which near-duplicate images (the same physical blister captured more than once)
+# are always on the same side. The old split put 265 of 323 val images next to an almost identical train image
+# (mean abs pixel difference < 3 at 512 px width), so val mAP measured already-seen blisters.
+# Source datasets are only read. Output images and labels are hard links (same filesystem, no extra space).
+
+model_name: MakeGroupSplit
+
+dataset:
+  # Datasets that get the same new split, matched by file stem. The first one is used to find the duplicates.
+  # Layout of each: <split>/images, <split>/labels
+  roots:
+    - /media/mostafahaggag/D/Data/bismart/2_class_annotations_matched_to_v01
+    - /media/mostafahaggag/D/Data/bismart/2_class_annotations_matched_to_v01_AOI
+  # Output folder for each root, same order (must not exist yet)
+  output_roots:
+    - /media/mostafahaggag/D/Data/bismart/2_class_annotations_matched_to_v01_groupsplit
+    - /media/mostafahaggag/D/Data/bismart/2_class_annotations_matched_to_v01_AOI_groupsplit
+  images_dir: images
+  labels_dir: labels
+  source_splits: [train, val]   # all images of these splits are pooled, then split again
+
+  # Data yamls written in each output folder: <yaml_stem>.yaml (training PC path) and <yaml_stem>_laptop.yaml
+  yaml_stems: [bismart_2cls_full_groupsplit, bismart_2cls_aoi_groupsplit]
+  pc_roots:
+    - /media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_groupsplit
+    - /media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_AOI_groupsplit
+  class_names: [product, cavity]
+
+  save_path: ""  # set at runtime
+
+duplicates:
+  thumb_width: 512          # images are compared as grayscale thumbnails of this width
+  candidates: 10            # per image, check this many most similar images (32x32 correlation) by pixel difference
+  max_mean_abs_diff: 8.0    # same group when mean abs difference (0-255) of thumbnails is below this; JPEG noise ~3
+  # Name rules: regex substitutions (applied in order) that turn a file stem into a group key. Images with the
+  # same key are one group (series of captures of one lot). Keys shared by more than name_group_max_size images
+  # are ignored (too generic, e.g. "Data_Annotated_<random id>").
+  name_rules:
+    - ['(_product)+$', '']
+    - ['\.bmp$', '']
+    - ['Image\d+$', 'Image#']
+    - ['_india_\d+_', '_india_N_']
+    - ['^(1st_India_Acq.*)_[a-z0-9]{8}$', '\1_#']
+  name_group_max_size: 30
+
+split:
+  val_fraction: 0.13        # share of images in val (old split: 323 / 2499 = 0.13)
+  max_val_group_size: 40    # bigger groups always go to train (a single group must not fill val)
+  seed: 0
+
+check:
+  # After the split: count val images whose closest train image is below these mean abs differences
+  report_thresholds: [3, 5, 8, 12]
