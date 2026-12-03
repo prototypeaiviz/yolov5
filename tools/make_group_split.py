@@ -8,7 +8,8 @@ Steps:
   4. Write every dataset root with this split (hard links), data yamls and split_report.csv.
   5. Check: for every new val image, the pixel difference to its closest train image.
 
-Source datasets are only read. Settings: Config/make_group_split.yaml.
+Source datasets are only read. Images are hard links; labels are copies (dataset.label_mode) so editing them
+in the output never changes the source. Settings: Config/make_group_split.yaml.
 Run from the repo root: python tools/make_group_split.py
 """
 from datetime import datetime
@@ -17,6 +18,7 @@ import csv
 import os
 import random
 import re
+import shutil
 
 import cv2
 import numpy as np
@@ -183,7 +185,10 @@ def write_dataset(src_root, out_root, items, new_split, cfg_ds, yaml_stem, pc_ro
                 continue
             dst_dir = os.path.join(out_root, dst_split, sub)
             os.makedirs(dst_dir, exist_ok=True)
-            os.link(src, os.path.join(dst_dir, name))
+            if sub == cfg_ds.labels_dir and cfg_ds.get('label_mode', 'copy') == 'copy':
+                shutil.copyfile(src, os.path.join(dst_dir, name))
+            else:
+                os.link(src, os.path.join(dst_dir, name))
         c = count_classes(os.path.join(src_root, src_split, cfg_ds.labels_dir, stem + '.txt'), n_cls)
         counts[dst_split] = [a + b for a, b in zip(counts[dst_split], c)]
     names = '\n'.join(f'  {i}: {n}' for i, n in enumerate(cfg_ds.class_names))

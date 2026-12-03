@@ -18,6 +18,9 @@ dataset:
     - /media/mostafahaggag/D/Data/bismart/2_class_annotations_matched_to_v01_AOI_groupsplit
   images_dir: images
   labels_dir: labels
+  # Images are hard links (read-only use). Labels are copied (real files): an editor such as dataset_viewer writes
+  # the .txt in place, and through a hard link that would also change the source dataset (incl. dataset_two_classes_v01).
+  label_mode: copy             # copy or hardlink
   source_splits: [train, val]   # all images of these splits are pooled, then split again
 
   # Data yamls written in each output folder: <yaml_stem>.yaml (training PC path) and <yaml_stem>_laptop.yaml
@@ -31,13 +34,14 @@ dataset:
 
 duplicates:
   thumb_width: 512          # images are compared as grayscale thumbnails of this width
-  candidates: 10            # per image, check this many most similar images (32x32 correlation) by pixel difference
+  candidates: 40            # per image, check this many most similar images (32x32 correlation) by pixel difference
   max_mean_abs_diff: 8.0    # same group when mean abs difference (0-255) of thumbnails is below this; JPEG noise ~3
   # Name rules: regex substitutions (applied in order) that turn a file stem into a group key. Images with the
   # same key are one group (series of captures of one lot). Keys shared by more than name_group_max_size images
   # are ignored (too generic, e.g. "Data_Annotated_<random id>").
   name_rules:
-    - ['(_product)+$', '']
+    - ['((_aug(mented)?)+(_\d+)?|_product)+$', '']   # augmented / renamed copies (same rule as dataset_viewer group_key)
+    - ['(_rot\d+|_noise|_[vh]flip)+$', '']   # rotated / flipped / noise copies
     - ['\.bmp$', '']
     - ['Image\d+$', 'Image#']
     - ['_india_\d+_', '_india_N_']
