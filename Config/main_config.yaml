@@ -611,7 +611,7 @@ experiments:         # segment/run_experiments.py: train these one after another
     # so the val mAP of runs 25-27 is too optimistic. New split: tools/make_group_split.py (whole groups of
     # near-duplicates and augmented copies go to one side), train 2174, val 325, 0 val images with a near-identical
     # train image. Labels of the FULL group split were cleaned in dataset_viewer (double polygons, cavity inside
-    # cavity). AOI group split: rebuild from the cleaned FULL group split (dataset_viewer AOI export) before run 32.
+    # cavity). AOI group split: 2_class_annotations_matched_to_v01_groupsplit_AOI_new (dataset_viewer AOI export of the cleaned FULL group split).
     # Same settings as run 25. Compare 31-33 only with each other (val set differs from runs 21-30).
 
     # 31. Run 25 on the FULL group split. New baseline.
@@ -629,7 +629,7 @@ experiments:         # segment/run_experiments.py: train these one after another
 
     # 32. Run 31 on the AOI group split (same images and split, cut to the AOI). FULL vs AOI.
     - name: v03aoigs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_nooverlap_sgd_linear_e200
-      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_AOI_groupsplit/bismart_2cls_aoi_groupsplit.yaml"  # training PC
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_groupsplit_AOI_new/bismart_2cls_aoi_groupsplit.yaml"  # training PC
       weights: yolov5s-seg.pt
       cfg: models/segment/yolov5s-seg-proto2x.yaml
       imgsz: 1152
