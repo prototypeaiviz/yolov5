@@ -22,7 +22,7 @@ def crop_mask(masks, boxes):
     return masks * ((r >= x1) * (r < x2) * (c >= y1) * (c < y2))
 
 
-def process_mask_upsample(protos, masks_in, bboxes, shape, thres=0.5):
+def process_mask_upsample(protos, masks_in, bboxes, shape, thres=0.5, chunk=100):
     """
     Crop after upsample.
     proto_out: [mask_dim, mask_h, mask_w]
@@ -34,10 +34,15 @@ def process_mask_upsample(protos, masks_in, bboxes, shape, thres=0.5):
     """
 
     c, mh, mw = protos.shape  # CHW
-    masks = (masks_in @ protos.float().view(c, -1)).sigmoid().view(-1, mh, mw)
-    masks = F.interpolate(masks[None], shape, mode='bilinear', align_corners=False)[0]  # CHW
-    masks = crop_mask(masks, bboxes)  # CHW
-    return masks.gt_(thres)  # mask probability threshold
+    protos = protos.float().view(c, -1)
+    # In chunks: with conf 0.001 and max_det 1000 the upsampled masks of one image need ~3 GB (704x1152) and
+    # crop_mask makes same-size temporaries, which ran a 10 GB GPU out of memory. Chunking gives the same result.
+    out = torch.empty((len(masks_in), *shape), device=masks_in.device, dtype=torch.float32)
+    for i in range(0, len(masks_in), chunk):
+        m = (masks_in[i:i + chunk] @ protos).sigmoid().view(-1, mh, mw)
+        m = F.interpolate(m[None], shape, mode='bilinear', align_corners=False)[0]  # CHW
+        out[i:i + chunk] = crop_mask(m, bboxes[i:i + chunk]).gt_(thres)  # mask probability threshold
+    return out
 
 
 def process_mask(protos, masks_in, bboxes, shape, upsample=False, thres=0.5):
