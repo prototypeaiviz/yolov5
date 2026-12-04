@@ -31,7 +31,8 @@ map:                 # segment/val.py settings (standard mAP evaluation)
   workers: 2          # report runs batch 1: more workers only add RAM (8 workers + report start caused the 2026-12-02 oomd kill)
 
 pixel:               # IoU / precision / recall at a fixed confidence, and timing
-  conf_thres: 0.5    # run 32 sweep 2026-12-04: 0.5 = best IoU, instance P 0.984 / R 0.935 (0.7: P 0.997 / R 0.845).
+  conf_thres: 0.4    # run 32 sweeps 2026-12-04 with cross_class_dedup: 0.4 = best F1 / IoU, instance P 0.974 / R 0.972
+                     # (0.5: P 0.984 / R 0.935; 0.7: P 0.997 / R 0.845).
                      # All reports before 2026-12-04 used 0.7.
   iou_nms: 0.45      # NMS per class: a product inside its cavity is never removed by NMS
   # After NMS: drop a prediction of one class that sits on (almost) the same box as a more confident prediction of the
@@ -75,7 +76,17 @@ plots:               # segment/model_report.py prediction images at full resolut
   highlight_errors: true  # mark errors with the instance matching (pixel.match_iou, pixel.conf_thres):
   fp_color: [255, 0, 255]  # magenta thick outline: prediction that matches no label of its class (false positive)
   fn_color: [0, 0, 255]    # red thick outline: label that no prediction found (missed, false negative)
-  legend: true       # color legend with FP / FN counts in a bar above the image
+  legend: true       # color legend with FP / FN / DUP counts in a bar above the image
+  side_by_side: true # true = labels (GT) left | predictions right, same image; false = one panel (labels as lines)
+  gap: 20            # white gap between the two panels, pixels
+  # DUP (orange thick outline, on both panels): a mask on the same object as another mask.
+  #   same class: smaller mask lies more than dup_same_cover inside the other (two products on one pill, or a
+  #               cavity-size product around a product)
+  #   other class: mask IoU above dup_other_iou (pill predicted as product AND as cavity)
+  # A product inside its bigger cavity has a low IoU and is not marked. Two pills stacked in one cavity are marked.
+  dup_color: [0, 140, 255]
+  dup_same_cover: 0.7
+  dup_other_iou: 0.8
 
 trt_compare:         # segment/trt_compare.py: Python reference json for the C++ TensorRT YoloV5Seg (--python-output)
   weights: "results/v18_yolov5_results_of_models/v18_yolov5s_seg_640/weights/best.pt"
@@ -114,7 +125,7 @@ mask_sweep:          # segment/mask_threshold_sweep.py: full report (map, pixel,
   thresholds: [0.55]  # 0.55 = same as every other Torch report in the registry
   # Confidence for IoU / Precision / Recall / instance TP-FP-FN (empty = pixel.conf_thres). Sweep 2026-12-04 without
   # cross_class_dedup: 0.5 P 0.984 R 0.935 FP 183 | 0.4 P 0.871 R 0.985 FP 1715. Now with pixel.cross_class_dedup on.
-  conf_thresholds: [0.5, 0.45, 0.4, 0.35, 0.3]
+  conf_thresholds: [0.4]
   plots: true        # true = pred_plots / worst_plots for every threshold (slow); false = no plots
 
 registry:            # segment/experiment_registry.py: one results-sheet row per training run (configuration,

@@ -50,7 +50,7 @@ if ROOT not in sys.path:
 
 from models.common import DetectMultiBackend  # noqa: E402
 from segment import val as seg_val  # noqa: E402
-from segment.eval_iou import instance_stats, list_images, load_gt, mean, pixel_stats, to_original  # noqa: E402
+from segment.eval_iou import instance_stats, intersection, list_images, load_gt, mean, pixel_stats, to_original  # noqa: E402
 from utils.augmentations import letterbox  # noqa: E402
 from utils.dataloaders import img2label_paths  # noqa: E402
 from utils.general import check_dataset, check_img_size, non_max_suppression  # noqa: E402
@@ -134,26 +134,66 @@ def run_map(config, weights, half):
         'val_speed_ms': [float(v) for v in speeds]}
 
 
-def plot_prediction(im0, pred, pred_cls, pred_conf, gt, gt_cls, names, cfg_plots, path, match_iou):
-    """Draw predictions and labels at the original image resolution and save as JPEG.
+def find_duplicates(cls_ids, boxes, crops, same_cover, other_iou):
+    """Indices of masks that sit on the same object as another mask of the list.
 
-    Predictions: filled with their class color (plots.class_colors). Labels: outline in their class color.
-    With plots.highlight_errors the same matching as the instance metrics (pixel.match_iou) marks the errors:
-      FP  prediction that matches no label of its class  -> thick outline in plots.fp_color
-      FN  label that no prediction of its class matched   -> thick outline in plots.fn_color
-    A legend bar above the image names every color.
+    Same class: the smaller mask lies mostly inside the other one (intersection / smaller area > same_cover), e.g. a
+    second product drawn at cavity size around a product. Other class: the two masks are almost the same shape
+    (mask IoU > other_iou), e.g. a pill predicted as product and again as cavity. A product inside its (bigger)
+    cavity is normal and has a low mask IoU, so it is not marked.
     """
-    canvas = im0.copy()
+    n = len(cls_ids)
+    area = np.array([int(c.sum()) for c in crops])
+    dup = np.zeros(n, dtype=bool)
+    if n < 2:
+        return dup
+    b = np.asarray(boxes, dtype=float)
+    ix = np.clip(np.minimum(b[:, None, 2], b[None, :, 2]) - np.maximum(b[:, None, 0], b[None, :, 0]), 0, None)
+    iy = np.clip(np.minimum(b[:, None, 3], b[None, :, 3]) - np.maximum(b[:, None, 1], b[None, :, 1]), 0, None)
+    for i, j in zip(*np.nonzero(np.triu(ix * iy > 0, 1))):  # only pairs whose boxes touch
+        if not area[i] or not area[j]:
+            continue
+        inter = intersection(boxes[i], crops[i], boxes[j], crops[j])
+        if cls_ids[i] == cls_ids[j]:
+            hit = inter / min(area[i], area[j]) > same_cover
+        else:
+            hit = inter / (area[i] + area[j] - inter) > other_iou
+        if hit:
+            dup[i] = dup[j] = True
+    return dup
+
+
+def plot_prediction(im0, pred, pred_cls, pred_conf, gt, gt_cls, names, cfg_plots, path, match_iou):
+    """Plot labels and predictions at the original image resolution and save as JPEG.
+
+    plots.side_by_side true: left panel = labels (GT) only, right panel = predictions only, same image.
+    Both panels fill every mask in its class color (plots.class_colors). With plots.highlight_errors the matching
+    of the instance metrics (pixel.match_iou) adds thick outlines:
+      left  FN  label that no prediction of its class found         -> plots.fn_color
+      right FP  prediction that matches no label of its class       -> plots.fp_color
+      both  DUP mask on the same object as another mask (find_duplicates, plots.dup_*) -> plots.dup_color
+    side_by_side false: one panel, predictions filled and labels as thin outlines.
+    A legend bar above names every color and gives the counts.
+    """
     alpha = float(cfg_plots.alpha)
     thick = max(1, round(max(im0.shape[:2]) / 1000))
+    err_thick = thick * 3
     palette = [tuple(int(v) for v in c) for c in cfg_plots.get('class_colors', [])]
+    side = bool(cfg_plots.get('side_by_side', False))
 
     def class_color(c):
         return palette[int(c)] if int(c) < len(palette) else tuple(int(v) for v in colors(int(c), bgr=True))
 
-    def outline(box, crop, color, width):
+    def outline(canvas, box, crop, color, width):
         contours, _ = cv2.findContours(crop.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
         cv2.drawContours(canvas, contours, -1, color, width, offset=(int(box[0]), int(box[1])))
+
+    def fill(canvas, box, crop, c):
+        x0, y0, x1, y1 = box
+        color = np.array(class_color(c), dtype=np.float32)
+        region = canvas[y0:y1, x0:x1]
+        region[crop] = (region[crop] * (1 - alpha) + color * alpha).astype(np.uint8)
+        outline(canvas, box, crop, class_color(c), thick)
 
     errors = bool(cfg_plots.get('highlight_errors', False))
     pred_ok = np.ones(len(pred_cls), dtype=bool)
@@ -162,43 +202,76 @@ def plot_prediction(im0, pred, pred_cls, pred_conf, gt, gt_cls, names, cfg_plots
         *_, (pred_ok, gt_ok) = instance_stats(pred_cls, pred, gt_cls, gt, match_iou, return_flags=True)
     fp_color = tuple(int(v) for v in cfg_plots.get('fp_color', [255, 0, 255]))
     fn_color = tuple(int(v) for v in cfg_plots.get('fn_color', [0, 0, 255]))
-    err_thick = thick * 3
+    dup_color = tuple(int(v) for v in cfg_plots.get('dup_color', [0, 140, 255]))
+    same_cover, other_iou = float(cfg_plots.get('dup_same_cover', 0.7)), float(cfg_plots.get('dup_other_iou', 0.8))
+    pred_dup = find_duplicates(pred_cls, *pred, same_cover, other_iou) if errors else np.zeros(len(pred_cls), bool)
+    gt_dup = find_duplicates(gt_cls, *gt, same_cover, other_iou) if errors else np.zeros(len(gt_cls), bool)
 
-    for box, crop, c, conf, ok in zip(*pred, pred_cls, pred_conf, pred_ok):
-        if not crop.any():
-            continue
-        x0, y0, x1, y1 = box
-        color = np.array(class_color(c), dtype=np.float32)
-        region = canvas[y0:y1, x0:x1]
-        region[crop] = (region[crop] * (1 - alpha) + color * alpha).astype(np.uint8)
-        if not ok:
-            outline(box, crop, fp_color, err_thick)
-        if cfg_plots.show_conf:
-            cv2.putText(canvas, f'{names[int(c)]} {conf:.2f}', (int(x0), max(int(y0) - 3, 10)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.4 * thick, class_color(c), thick, cv2.LINE_AA)
-    if cfg_plots.draw_gt or errors:
-        for box, crop, c, ok in zip(*gt, gt_cls, gt_ok):
-            if not crop.size:
-                continue
-            if not ok:
-                outline(box, crop, fn_color, err_thick)
+    pred_im = im0.copy()
+    for box, crop, c, conf in zip(*pred, pred_cls, pred_conf):
+        if crop.any():
+            fill(pred_im, box, crop, c)
+            if cfg_plots.show_conf:
+                cv2.putText(pred_im, f'{names[int(c)]} {conf:.2f}', (int(box[0]), max(int(box[1]) - 3, 10)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.4 * thick, class_color(c), thick, cv2.LINE_AA)
+    gt_im = im0.copy() if side else pred_im
+    for box, crop, c in zip(*gt, gt_cls):
+        if crop.size and crop.any():
+            if side:
+                fill(gt_im, box, crop, c)
             elif cfg_plots.draw_gt:
-                outline(box, crop, class_color(c), thick)
+                outline(gt_im, box, crop, class_color(c), thick)
+    # error outlines last, so they stay visible on top of the fills
+    for box, crop, ok, d in zip(*pred, pred_ok, pred_dup):
+        if crop.any() and d:
+            outline(pred_im, box, crop, dup_color, err_thick)
+        if crop.any() and not ok:
+            outline(pred_im, box, crop, fp_color, err_thick)
+    for box, crop, ok, d in zip(*gt, gt_ok, gt_dup):
+        if crop.size and crop.any() and d:
+            outline(gt_im, box, crop, dup_color, err_thick)
+        if crop.size and crop.any() and not ok:
+            outline(gt_im, box, crop, fn_color, err_thick)
 
-    if cfg_plots.get('legend', True):
-        items = [(class_color(i), f'{names[i]}: fill = prediction, thin line = label') for i in sorted(names)]
-        if errors:
-            items += [(fp_color, f'FP: prediction without label ({int((~pred_ok).sum())})'),
-                      (fn_color, f'FN: missed label ({int((~gt_ok).sum())})')]
-        # legend in a black bar above the image, so it never hides part of the image
+    def legend(width, items, title):
         scale, lh = 0.5 * thick, 22 * thick
-        bar = np.zeros((lh * len(items) + 8 * thick, canvas.shape[1], 3), dtype=np.uint8)
-        for k, (color, text) in enumerate(items):
+        bar = np.zeros((lh * (len(items) + 1) + 8 * thick, width, 3), dtype=np.uint8)
+        cv2.putText(bar, title, (6 * thick, 8 * thick + 13 * thick), cv2.FONT_HERSHEY_SIMPLEX, scale * 1.2,
+                    (255, 255, 255), thick + 1, cv2.LINE_AA)
+        for k, (color, text) in enumerate(items, 1):
             y = 8 * thick + lh * k
             cv2.rectangle(bar, (6 * thick, y), (26 * thick, y + 14 * thick), color, -1)
             cv2.putText(bar, text, (32 * thick, y + 13 * thick), cv2.FONT_HERSHEY_SIMPLEX, scale,
                         (255, 255, 255), thick, cv2.LINE_AA)
-        canvas = np.vstack([bar, canvas])
+        return bar
+
+    show_legend = cfg_plots.get('legend', True)
+    w = im0.shape[1]
+    n_cls = lambda ids, c: int((np.asarray(ids) == c).sum())  # noqa: E731
+    if side:
+        gt_items = [(class_color(i), f'{names[i]} label ({n_cls(gt_cls, i)})') for i in sorted(names)]
+        pred_items = [(class_color(i), f'{names[i]} prediction ({n_cls(pred_cls, i)})') for i in sorted(names)]
+        if errors:
+            gt_items += [(fn_color, f'FN: label not found ({int((~gt_ok).sum())})'),
+                         (dup_color, f'DUP: two labels on one object ({int(gt_dup.sum())})')]
+            pred_items += [(fp_color, f'FP: prediction without label ({int((~pred_ok).sum())})'),
+                           (dup_color, f'DUP: two predictions on one object ({int(pred_dup.sum())})')]
+        if show_legend:
+            lb, rb = legend(w, gt_items, 'LABELS (GT)'), legend(w, pred_items, 'PREDICTIONS')
+            hb = max(len(lb), len(rb))
+            pad = lambda b: np.vstack([b, np.zeros((hb - len(b), w, 3), np.uint8)])  # noqa: E731
+            gt_im, pred_im = np.vstack([pad(lb), gt_im]), np.vstack([pad(rb), pred_im])
+        gap = np.full((gt_im.shape[0], int(cfg_plots.get('gap', 20)), 3), 255, dtype=np.uint8)
+        canvas = np.hstack([gt_im, gap, pred_im])
+    else:
+        canvas = pred_im
+        if show_legend:
+            items = [(class_color(i), f'{names[i]}: fill = prediction, thin line = label') for i in sorted(names)]
+            if errors:
+                items += [(fp_color, f'FP: prediction without label ({int((~pred_ok).sum())})'),
+                          (fn_color, f'FN: missed label ({int((~gt_ok).sum())})'),
+                          (dup_color, f'DUP: two predictions on one object ({int(pred_dup.sum())})')]
+            canvas = np.vstack([legend(w, items, 'PREDICTIONS + LABELS'), canvas])
     cv2.imwrite(path, canvas)
 
 
