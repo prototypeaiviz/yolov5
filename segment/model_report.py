@@ -133,31 +133,71 @@ def run_map(config, weights, half):
         'val_speed_ms': [float(v) for v in speeds]}
 
 
-def plot_prediction(im0, pred, pred_cls, pred_conf, gt, names, cfg_plots, path):
-    """Draw predicted masks at the original image resolution, optionally with label outlines, and save as JPEG.
+def plot_prediction(im0, pred, pred_cls, pred_conf, gt, gt_cls, names, cfg_plots, path, match_iou):
+    """Draw predictions and labels at the original image resolution and save as JPEG.
 
-    Predictions: filled with the class color plus a class-color outline. Labels: thin outline in plots.gt_color (BGR).
+    Predictions: filled with their class color (plots.class_colors). Labels: outline in their class color.
+    With plots.highlight_errors the same matching as the instance metrics (pixel.match_iou) marks the errors:
+      FP  prediction that matches no label of its class  -> thick outline in plots.fp_color
+      FN  label that no prediction of its class matched   -> thick outline in plots.fn_color
+    A legend bar above the image names every color.
     """
     canvas = im0.copy()
     alpha = float(cfg_plots.alpha)
     thick = max(1, round(max(im0.shape[:2]) / 1000))
-    for (x0, y0, x1, y1), crop, c, conf in zip(*pred, pred_cls, pred_conf):
+    palette = [tuple(int(v) for v in c) for c in cfg_plots.get('class_colors', [])]
+
+    def class_color(c):
+        return palette[int(c)] if int(c) < len(palette) else tuple(int(v) for v in colors(int(c), bgr=True))
+
+    def outline(box, crop, color, width):
+        contours, _ = cv2.findContours(crop.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        cv2.drawContours(canvas, contours, -1, color, width, offset=(int(box[0]), int(box[1])))
+
+    errors = bool(cfg_plots.get('highlight_errors', False))
+    pred_ok = np.ones(len(pred_cls), dtype=bool)
+    gt_ok = np.ones(len(gt_cls), dtype=bool)
+    if errors:
+        *_, (pred_ok, gt_ok) = instance_stats(pred_cls, pred, gt_cls, gt, match_iou, return_flags=True)
+    fp_color = tuple(int(v) for v in cfg_plots.get('fp_color', [255, 0, 255]))
+    fn_color = tuple(int(v) for v in cfg_plots.get('fn_color', [0, 0, 255]))
+    err_thick = thick * 3
+
+    for box, crop, c, conf, ok in zip(*pred, pred_cls, pred_conf, pred_ok):
         if not crop.any():
             continue
-        color = np.array(colors(int(c), bgr=True), dtype=np.float32)
+        x0, y0, x1, y1 = box
+        color = np.array(class_color(c), dtype=np.float32)
         region = canvas[y0:y1, x0:x1]
         region[crop] = (region[crop] * (1 - alpha) + color * alpha).astype(np.uint8)
-        contours, _ = cv2.findContours(crop.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-        cv2.drawContours(canvas, contours, -1, color.tolist(), thick, offset=(int(x0), int(y0)))
+        if not ok:
+            outline(box, crop, fp_color, err_thick)
         if cfg_plots.show_conf:
             cv2.putText(canvas, f'{names[int(c)]} {conf:.2f}', (int(x0), max(int(y0) - 3, 10)),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.4 * thick, color.tolist(), thick, cv2.LINE_AA)
-    if cfg_plots.draw_gt:
-        gt_color = tuple(int(v) for v in cfg_plots.gt_color)
-        for (x0, y0, x1, y1), crop in zip(*gt):
-            if crop.size:
-                contours, _ = cv2.findContours(crop.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-                cv2.drawContours(canvas, contours, -1, gt_color, thick, offset=(int(x0), int(y0)))
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.4 * thick, class_color(c), thick, cv2.LINE_AA)
+    if cfg_plots.draw_gt or errors:
+        for box, crop, c, ok in zip(*gt, gt_cls, gt_ok):
+            if not crop.size:
+                continue
+            if not ok:
+                outline(box, crop, fn_color, err_thick)
+            elif cfg_plots.draw_gt:
+                outline(box, crop, class_color(c), thick)
+
+    if cfg_plots.get('legend', True):
+        items = [(class_color(i), f'{names[i]}: fill = prediction, thin line = label') for i in sorted(names)]
+        if errors:
+            items += [(fp_color, f'FP: prediction without label ({int((~pred_ok).sum())})'),
+                      (fn_color, f'FN: missed label ({int((~gt_ok).sum())})')]
+        # legend in a black bar above the image, so it never hides part of the image
+        scale, lh = 0.5 * thick, 22 * thick
+        bar = np.zeros((lh * len(items) + 8 * thick, canvas.shape[1], 3), dtype=np.uint8)
+        for k, (color, text) in enumerate(items):
+            y = 8 * thick + lh * k
+            cv2.rectangle(bar, (6 * thick, y), (26 * thick, y + 14 * thick), color, -1)
+            cv2.putText(bar, text, (32 * thick, y + 13 * thick), cv2.FONT_HERSHEY_SIMPLEX, scale,
+                        (255, 255, 255), thick, cv2.LINE_AA)
+        canvas = np.vstack([bar, canvas])
     cv2.imwrite(path, canvas)
 
 
@@ -346,8 +386,9 @@ def run_pixel_and_timing(config, weights, half):
         h, w = im0.shape[:2]
         gt_cls, *gt_inst = load_gt(label, h, w)
         if i <= n_plots:
-            plot_prediction(im0, pred_inst, pred_cls, pred_conf, gt_inst, names, cfg_plots,
-                            os.path.join(plot_dir, f'{i:04d}_{os.path.splitext(os.path.basename(str(file)))[0]}.jpg'))
+            plot_prediction(im0, pred_inst, pred_cls, pred_conf, gt_inst, gt_cls, names, cfg_plots,
+                            os.path.join(plot_dir, f'{i:04d}_{os.path.splitext(os.path.basename(str(file)))[0]}.jpg'),
+                            pc.match_iou)
         ious, fp_i, fn_i = instance_stats(pred_cls, pred_inst, gt_cls, gt_inst, pc.match_iou)
         matched += ious
         tp += len(ious)
@@ -400,11 +441,11 @@ def run_pixel_and_timing(config, weights, half):
         for r in ranked[:n_worst]:
             im0 = cv2.imread(r['Image'])
             pred_inst, pred_cls, pred_conf, _ = infer(im0)
-            _, *gt_inst = load_gt(labels[r['Index'] - 1], *im0.shape[:2])
+            gt_cls_w, *gt_inst = load_gt(labels[r['Index'] - 1], *im0.shape[:2])
             name = (f"{r['Worst rank']:03d}_FP{r['FP']}_FN{r['FN']}_IoU{r['Pixel IoU']:.3f}_"
                     f"{os.path.splitext(os.path.basename(r['Image']))[0]}.jpg")
-            plot_prediction(im0, pred_inst, pred_cls, pred_conf, gt_inst, names, cfg_plots,
-                            os.path.join(worst_dir, name))
+            plot_prediction(im0, pred_inst, pred_cls, pred_conf, gt_inst, gt_cls_w, names, cfg_plots,
+                            os.path.join(worst_dir, name), pc.match_iou)
         logger.info(f'Saved {min(n_worst, len(ranked))} worst-image plots to {worst_dir}')
 
     times = np.array(times)  # (n, 4) pre, model, post, mask-to-original

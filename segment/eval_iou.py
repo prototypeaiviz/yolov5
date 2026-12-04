@@ -111,15 +111,17 @@ def intersection(box_a, crop_a, box_b, crop_b):
     return int((a & b).sum())
 
 
-def instance_stats(pred_cls, pred, gt_cls, gt, iou_thres):
+def instance_stats(pred_cls, pred, gt_cls, gt, iou_thres, return_flags=False):
     """Greedy matching in descending confidence order. Predictions must already be sorted.
 
     pred and gt are (boxes, crops) tuples from to_original() and load_gt().
+    return_flags=True also returns (pred_matched, gt_matched): boolean arrays, True for TP prediction / found label.
     """
     (pred_boxes, pred_crops), (gt_boxes, gt_crops) = pred, gt
     pred_area = [int(c.sum()) for c in pred_crops]
     gt_area = [int(c.sum()) for c in gt_crops]
     used = np.zeros(len(gt_cls), dtype=bool)
+    pred_ok = np.zeros(len(pred_cls), dtype=bool)
     matched_ious = []
     fp = 0
     for k, cls in enumerate(pred_cls):
@@ -132,9 +134,12 @@ def instance_stats(pred_cls, pred, gt_cls, gt, iou_thres):
                 best_iou, best_j = iou, j
         if best_iou >= iou_thres:
             used[best_j] = True
+            pred_ok[k] = True
             matched_ious.append(float(best_iou))
         else:
             fp += 1
+    if return_flags:
+        return matched_ious, fp, int((~used).sum()), (pred_ok, used)
     return matched_ious, fp, int((~used).sum())
 
 
