@@ -35,13 +35,21 @@ pixel:               # IoU / precision / recall at a fixed confidence, and timin
                      # (0.5: P 0.984 / R 0.935; 0.7: P 0.997 / R 0.845).
                      # All reports before 2026-12-04 used 0.7.
   iou_nms: 0.45      # NMS per class: a product inside its cavity is never removed by NMS
-  # After NMS: drop a prediction of one class that sits on (almost) the same box as a more confident prediction of the
-  # other class, but only when its own confidence is below max_conf. Below 0.5 the model adds a second "cavity" on
-  # pills it already called product (box IoU 0.93-0.98). Real product/cavity label pairs also reach box IoU > 0.9
-  # (0.45% of products, mostly Rhombus / ZIGLIM), so confident pairs are always kept. iou: 0 = off.
+  # After NMS: class mistake on one object. NMS is per class, so the model can predict one object twice with
+  # different classes, e.g. cavity 0.93 + "product" 0.46 on the same cavity, or product 0.9 + "cavity" 0.45 on the
+  # same pill. Rule: at every place one product and one cavity always stay. Prediction i is dropped only when
+  #   - a prediction j of the other class has (almost) the same box: box IoU > iou
+  #   - j is much more confident: conf_j - conf_i > min_gap
+  #   - more than 2 predictions there: another prediction of i's class sits on j's place (one box lies more than
+  #     `inside` inside the other), so one product and one cavity remain after dropping i.
+  # A pill that fills its cavity (one product + one cavity, same box) is never touched.
+  # Check 2026-12-04, run 31, conf 0.4, 134 hard images (Rhombus, ZIGLIM, IMAGE-BANK, PVC-G-1, MYLAN):
+  #   no rule TP 11015 / FP 979 / FN 86  ->  this rule TP 11015 / FP 120 / FN 86 (no real object lost).
+  # iou: 0 = off.
   cross_class_dedup:
     iou: 0.9
-    max_conf: 0.5
+    min_gap: 0.3
+    inside: 0.7
   match_iou: 0.5
   max_det: 1000
   # How predicted masks are built (IoU/Precision/Recall, timing, pred_plots and the val.py mask mAP):
@@ -125,7 +133,7 @@ mask_sweep:          # segment/mask_threshold_sweep.py: full report (map, pixel,
   thresholds: [0.55]  # 0.55 = same as every other Torch report in the registry
   # Confidence for IoU / Precision / Recall / instance TP-FP-FN (empty = pixel.conf_thres). Sweep 2026-12-04 without
   # cross_class_dedup: 0.5 P 0.984 R 0.935 FP 183 | 0.4 P 0.871 R 0.985 FP 1715. Now with pixel.cross_class_dedup on.
-  conf_thresholds: [0.4]
+  conf_thresholds: [0.5, 0.45, 0.4, 0.35, 0.3]
   plots: true        # true = pred_plots / worst_plots for every threshold (slow); false = no plots
 
 registry:            # segment/experiment_registry.py: one results-sheet row per training run (configuration,

@@ -364,20 +364,45 @@ def append_summary(path, row):
     write_csv(path, rows + [row])
 
 
-def remove_cross_class_duplicates(det, iou_thres, max_conf):
-    """Drop a prediction when a prediction of another class covers almost the same box with a higher confidence.
+def remove_cross_class_duplicates(det, iou_thres, min_gap, inside=0.7):
+    """Remove an extra prediction of the wrong class, but always keep one product and one cavity per place.
 
-    NMS works per class, so a pill predicted as product (0.9) and again as cavity (0.45) both survive. A real
-    product inside its cavity also overlaps, so only predictions below max_conf are dropped: real pairs are both
-    confident. det: (n, 6 + nm) after NMS, sorted by confidence (highest first). Returns the kept rows.
+    NMS works per class, so the model can call one cavity "cavity" (0.93) and again "product" (0.46) on the same box.
+    Prediction i is dropped only when all of these hold:
+      1. a prediction j of the other class has (almost) the same box: box IoU > iou_thres
+      2. j is much more confident: conf_j - conf_i > min_gap
+      3. more than 2 predictions at this place: another prediction k of i's class sits on j's place (k lies inside
+         j's box, or j lies inside k's box: intersection / smaller box > inside), so after dropping i there is still
+         one product and one cavity there. Example: cavity 0.95 + product 0.9 on the pill + "cavity" 0.45 on the same
+         pill -> the weak cavity on the pill is dropped, the real cavity around it stays.
+    A pill that fills its cavity (exactly one product + one cavity) is therefore never touched.
+    det: (n, 6 + nm) after NMS, sorted by confidence (highest first). Returns the kept rows.
     """
-    if not len(det) or iou_thres <= 0:
+    n = len(det)
+    if n < 3 or iou_thres <= 0:
         return det
-    iou = box_iou(det[:, :4], det[:, :4])
-    other = det[:, 5][:, None] != det[:, 5][None, :]
-    higher = torch.arange(len(det), device=det.device)[None, :] < torch.arange(len(det), device=det.device)[:, None]
-    dup = ((iou > iou_thres) & other & higher).any(1) & (det[:, 4] < max_conf)  # row i overlaps an earlier row j
-    return det[~dup]
+    boxes, conf, cls = det[:, :4], det[:, 4], det[:, 5]
+    iou = box_iou(boxes, boxes)
+    other = cls[:, None] != cls[None, :]
+    gap = conf[None, :] - conf[:, None]  # [i, j] = conf_j - conf_i
+    twin = (iou > iou_thres) & other & (gap > min_gap)  # [i, j]: j is a much stronger twin of i
+    if not twin.any():
+        return det
+    # cover[k, j] = part of box k that lies inside box j
+    lt = torch.max(boxes[:, None, :2], boxes[None, :, :2])
+    rb = torch.min(boxes[:, None, 2:], boxes[None, :, 2:])
+    inter = (rb - lt).clamp(min=0).prod(2)
+    area = (boxes[:, 2:] - boxes[:, :2]).prod(1)
+    cover = inter / area[:, None].clamp(min=1e-9)
+    drop = torch.zeros(n, dtype=torch.bool, device=det.device)
+    for i, j in torch.nonzero(twin).tolist():
+        if drop[i] or drop[j]:
+            continue
+        k = (cls == cls[i]) & ((cover[:, j] > inside) | (cover[j, :] > inside)) & ~drop
+        k[i] = False
+        if k.any():  # another prediction of i's class stays at this place
+            drop[i] = True
+    return det[~drop]
 
 
 def make_mask_decoder(config):
@@ -438,7 +463,7 @@ def run_pixel_and_timing(config, weights, half):
         sync(device)
         t2 = time.perf_counter()
         det = non_max_suppression(pred, pc.conf_thres, pc.iou_nms, max_det=pc.max_det, nm=proto.shape[1])[0]
-        det = remove_cross_class_duplicates(det, dedup.get('iou', 0.0), dedup.get('max_conf', 0.0))
+        det = remove_cross_class_duplicates(det, dedup.get('iou', 0.0), dedup.get('min_gap', 1.0), dedup.get('inside', 0.7))
         masks = decode_masks(proto[0], det[:, 6:].float(), det[:, :4].float(), im.shape[2:]) if len(det) else det[:0, 0:0]
         sync(device)
         t3 = time.perf_counter()
