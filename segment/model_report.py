@@ -364,6 +364,34 @@ def write_csv(path, rows, delimiter=','):
         writer.writerows(rows)
 
 
+def write_xlsx(path, rows, sheet='list', widths=None):
+    """Write rows to an Excel file (header frozen, filter on). Needs openpyxl; without it only a warning is logged."""
+    try:
+        from openpyxl import Workbook
+        from openpyxl.utils import get_column_letter
+    except ImportError:
+        logger.warning(f'openpyxl not installed, {path} not written (the .csv next to it has the same content)')
+        return
+    columns = []
+    for r in rows:
+        columns += [k for k in r if k not in columns]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = sheet
+    ws.append(columns)
+    for r in rows:
+        ws.append([r.get(c, '') for c in columns])
+    for k, c in enumerate(columns, 1):
+        ws.column_dimensions[get_column_letter(k)].width = (widths or {}).get(c, max(8, min(60, len(c) + 2)))
+    ws.freeze_panes = 'B2'
+    ws.auto_filter.ref = ws.dimensions
+    wb.save(path)
+
+
+WORST_WIDTHS = {'Rank': 6, 'Image file': 60, 'Search text': 40, 'Plot file': 40, 'Image path': 80, 'Checked': 9,
+                'Notes': 30}
+
+
 def append_summary(path, row):
     """Append one row to the summary CSV. Rewrites the file so new columns (other backend/classes) are added."""
     rows = []
@@ -584,9 +612,11 @@ def run_pixel_and_timing(config, weights, half):
             listing.append({'Rank': r['Worst rank'], 'Image file': image_name,
                             'Search text': '__'.join(parts[-2:]) if len(parts) > 1 else stem,
                             'Labels': r['Labels'], 'Predictions': r['Predictions'], 'FP': r['FP'], 'FN': r['FN'],
-                            'Pixel IoU': r['Pixel IoU'], 'Plot file': name, 'Image path': r['Image']})
+                            'Pixel IoU': r['Pixel IoU'], 'Checked': '', 'Notes': '', 'Plot file': name,
+                            'Image path': r['Image']})
         write_csv(os.path.join(worst_dir, 'worst_list.csv'), listing)
-        logger.info(f'Saved {len(listing)} worst-image plots and worst_list.csv to {worst_dir}')
+        write_xlsx(os.path.join(worst_dir, 'worst_list.xlsx'), listing, 'worst', WORST_WIDTHS)
+        logger.info(f'Saved {len(listing)} worst-image plots and worst_list.csv / .xlsx to {worst_dir}')
 
     times = np.array(times)  # (n, 4) pre, model, post, mask-to-original
     total = times[:, :3].sum(1)  # deployment total: pre + model + post

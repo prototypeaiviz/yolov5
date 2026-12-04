@@ -20,9 +20,11 @@ Outputs in bin/Run_<timestamp>_mask_sweep/:
     config_used.yaml, sweep.log
     <model>/conf_<c>_thres_<t>/  full report for that model and thresholds (report.json, summary.md, sheet.csv, ...)
     mask_sweep.csv / .tsv   one row per model and thresholds: Model, Conf, Mask thres + the results-sheet columns
+    worst_all.csv / .xlsx   every worst plot of every report: Model, Conf, Rank, Image file, Search text, FP, FN, ...
                             (.tsv pastes into Excel as separate cells)
 """
 from datetime import datetime
+import csv
 import os
 import sys
 
@@ -44,6 +46,16 @@ LABEL = 'Torch'
 def model_name_of(weights):
     """Training run folder name, e.g. .../v18_yolov5s_seg_640/weights/best.pt -> v18_yolov5s_seg_640."""
     return os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(weights))))
+
+
+def number(text):
+    """'12' -> 12, '0.45' -> 0.45, anything else unchanged (CSV values are text; Excel should get numbers)."""
+    for kind in (int, float):
+        try:
+            return kind(text)
+        except (TypeError, ValueError):
+            pass
+    return text
 
 
 def log_table(rows):
@@ -92,6 +104,23 @@ def main(config):
                          'Instance FN': fn, **result['sheet']})
             for fname, delim in (('mask_sweep.csv', ','), ('mask_sweep.tsv', '\t')):  # updated after each report
                 model_report.write_csv(os.path.join(config.dataset.save_path, fname), rows, delimiter=delim)
+
+    # One Excel with the worst-image lists of every report (one row per plot, with Conf / Mask thres columns)
+    worst = []
+    for r in rows:
+        folder = os.path.join(config.dataset.save_path, r['Model'], f"conf_{r['Conf']:.2f}_thres_{r['Mask thres']:.2f}",
+                              'worst_plots')
+        path = os.path.join(folder, 'worst_list.csv')
+        if os.path.exists(path):
+            with open(path, newline='') as f:
+                worst += [{'Model': r['Model'], 'Conf': r['Conf'], 'Mask thres': r['Mask thres'],
+                           **{k: number(v) for k, v in w.items()},
+                           'Plot path': os.path.join(folder, w['Plot file'])} for w in csv.DictReader(f)]
+    if worst:
+        model_report.write_csv(os.path.join(config.dataset.save_path, 'worst_all.csv'), worst)
+        model_report.write_xlsx(os.path.join(config.dataset.save_path, 'worst_all.xlsx'), worst, 'worst',
+                                {**model_report.WORST_WIDTHS, 'Model': 30, 'Plot path': 80})
+        logger.info(f"Worst-image list of all reports: {os.path.join(config.dataset.save_path, 'worst_all.xlsx')}")
 
     logger.info('===== Mask threshold sweep =====')
     log_table(rows)
