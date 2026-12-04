@@ -50,11 +50,13 @@ def check_anchors(dataset, model, thr=4.0, imgsz=640):
         LOGGER.info(f'{s}Current anchors are a good fit to dataset ✅')
     else:
         LOGGER.info(f'{s}Anchors are a poor fit to dataset ⚠️, attempting to improve...')
-        na = m.anchors.numel() // 2  # number of anchors
+        groups = max(getattr(m, 'anchor_groups', 0), 1)  # class_anchors: every class group gets the same anchors
+        na = m.anchors.numel() // 2 // groups  # number of anchors
         anchors = kmean_anchors(dataset, n=na, img_size=imgsz, thr=thr, gen=1000, verbose=False)
         new_bpr = metric(anchors)[0]
         if new_bpr > bpr:  # replace anchors
             anchors = torch.tensor(anchors, device=m.anchors.device).type_as(m.anchors)
+            anchors = anchors.view(m.nl, -1, 2).repeat(1, groups, 1)
             m.anchors[:] = anchors.clone().view_as(m.anchors)
             check_anchor_order(m)  # must be in pixel-space (not grid-space)
             m.anchors /= stride

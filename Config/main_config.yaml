@@ -98,6 +98,11 @@ plots:               # segment/model_report.py prediction images at full resolut
   dup_color: [0, 140, 255]
   dup_same_cover: 0.7
   dup_other_iou: 0.8
+  # Predicted polygons of EVERY image in test/pred_labels/ (<stem>.txt YOLO-seg + conf, <stem>.json with TP/FP
+  # flags and the missed labels). The Localization dataset viewer draws them on the canvas when the run folder
+  # is loaded in its "Model eval" section. Cheap (no plot is drawn).
+  save_pred_polygons: true
+  pred_polygon_epsilon_px: 1.0   # contour simplification (cv2.approxPolyDP), original image pixels; 0 = every pixel
 
 trt_compare:         # segment/trt_compare.py: Python reference json for the C++ TensorRT YoloV5Seg (--python-output)
   weights: "results/v18_yolov5_results_of_models/v18_yolov5s_seg_640/weights/best.pt"
@@ -216,6 +221,15 @@ registry:            # segment/experiment_registry.py: one results-sheet row per
       Scope: "Product + cavity"
       Number of Classes: 2
       Dataset Version: "two_classes_v03_aoi_groupsplit"
+    # 2026-12-04: v02 = group split with labels cleaned in dataset_viewer (train 2167, val 322)
+    bismart_2cls_full_groupsplit_v02.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v04_full_groupsplit"
+    bismart_2cls_aoi_groupsplit_v02.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v04_aoi_groupsplit"
 
 report:
   summary_csv: "bin/summary.csv"  # one row per report run (Torch and ONNX); empty = do not write
@@ -242,7 +256,7 @@ experiments:         # segment/run_experiments.py: train these one after another
   skip_done: true    # skip training when <project>/<name>/weights/best.pt already exists
   report_torch: true
   report_onnx: false
-  only: [31, 32, 33]  # run numbers to execute (position in the list below, 1 = first); [] = all runs
+  only: [34, 35]  # 2026-12-04: class anchors (31-33 done). Run numbers to execute (position in the list below, 1 = first); [] = all runs
   runs:
     # 2026-11-13: experiments 1-8 defined. 2026-11-16: 9-10 added. 2026-11-19: 11-17 added. 2026-11-20: 18-20 added. 2026-11-25: 21-24 added (2 classes); only 22-24 execute (21 = overlap masks, cavity with a hole: not wanted) (7 = rconv, out of memory at batch 16).
     # COCO initialization, original LINEAR SGD; ONE change per run, not cumulative.
@@ -689,4 +703,46 @@ experiments:         # segment/run_experiments.py: train these one after another
       batch_size: 8
       oom_batch_sizes: [6, 4]
       hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.maskmax128.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # ---- 2026-12-04: class anchors (product and cavity no longer share anchor slots) ----
+    # Eval of run 32 (Run_20261204_153813_mask_sweep): 10360 FN on train, almost all products whose cavity has nearly
+    # the same box. FN rate per product vs product/cavity box IoU: <=0.4 -> 6%, 0.6-0.7 -> 55%, 0.8-0.9 -> 72%.
+    # Cause: build_targets puts a product and its cavity on the same anchor slots (same centre, both pass anchor_t),
+    # and one slot has one box / class / mask. models/segment/yolov5s-seg-proto2x-clsanchor.yaml (class_anchors: true)
+    # gives each class its own 3 anchors (6 per layer); each label only trains the anchors of its class.
+    # Cost (measured, 704x1152, laptop RTX 5060): model +0.3 ms FP32 / +0.36 ms FP16, +0.75% GFLOPs, output rows x2.
+    # Head output convs start from scratch (shape changed); backbone/neck load from yolov5s-seg.pt.
+    # Check: missed products in Track / IMAGE-BANK-12 / DRL_White_Tablet (80-87% FN in run 32).
+    # The C++ TensorRT decoder must take the row count from the engine output shape (99792 rows, not 49896).
+    # Data v02 (2026-12-04): labels cleaned in dataset_viewer after run 32, quarantined images removed (train 2167,
+    # val 322; was 2174 / 325). Same split otherwise. Small data change vs runs 31/32: the class_anchors effect is
+    # still the main difference, but val numbers are not exactly comparable. Copy to the training PC:
+    #   <laptop>/2_class_annotations_matched_to_v01_groupsplit/2_class_annotations_matched_to_v01_groupsplit -> BISMART/2_class_annotations_matched_to_v02_groupsplit_full
+    #   <laptop>/2_class_annotations_matched_to_v01_groupsplit/2_class_annotations_matched_to_v02_groupsplit_AOI_new -> BISMART/2_class_annotations_matched_to_v02_groupsplit_AOI_new
+
+    # 34. Run 32 (AOI group split) + class_anchors. Compare with run 32 directly (same data, same settings).
+    - name: v04aoigs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v02_groupsplit_AOI_new/bismart_2cls_aoi_groupsplit_v02.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 35. Run 31 (FULL group split) + class_anchors. Compare with run 31.
+    - name: v04fullgs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v02_groupsplit_full/bismart_2cls_full_groupsplit_v02.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
       extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"

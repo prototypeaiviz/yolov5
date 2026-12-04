@@ -113,6 +113,7 @@ class ComputeLoss:
         self.ssi = list(m.stride).index(16) if autobalance else 0  # stride 16 index
         self.BCEcls, self.BCEobj, self.gr, self.hyp, self.autobalance = BCEcls, BCEobj, 1.0, h, autobalance
         self.na = m.na  # number of anchors
+        self.anchor_groups = getattr(m, 'anchor_groups', 0)  # class_anchors: anchors split per class (0 = off)
         self.nc = m.nc  # number of classes
         self.nl = m.nl  # number of layers
         self.anchors = m.anchors
@@ -204,6 +205,8 @@ class ComputeLoss:
                 # Matches
                 r = t[..., 4:6] / anchors[:, None]  # wh ratio
                 j = torch.max(r, 1 / r).max(2)[0] < self.hyp['anchor_t']  # compare
+                if self.anchor_groups:  # class_anchors: a label only uses the anchors of its own class
+                    j &= torch.div(t[..., 6], self.na // self.anchor_groups, rounding_mode='floor') == t[..., 1]
                 # j = wh_iou(anchors, t[:, 4:6]) > model.hyp['iou_t']  # iou(3,n)=wh_iou(anchors(3,2), gwh(n,2))
                 t = t[j]  # filter
 

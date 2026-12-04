@@ -192,6 +192,12 @@ class DetectionModel(BaseModel):
         # Build strides, anchors
         m = self.model[-1]  # Detect()
         if isinstance(m, (Detect, Segment)):
+            # class_anchors (model yaml, default off): anchor slots are split into one group per class, and the loss
+            # assigns a label only to the anchors of its own class. Without it a product and the cavity around it
+            # (almost the same box) land on the same anchor slots and compete for one box/class/mask output.
+            m.anchor_groups = self.yaml['nc'] if self.yaml.get('class_anchors') else 0
+            if m.anchor_groups:
+                LOGGER.info(f'class_anchors: {m.na} anchors per layer = {m.nc} classes x {m.na // m.nc}')
             s = 256  # 2x min stride
             m.inplace = self.inplace
             forward = lambda x: self.forward(x)[0] if isinstance(m, Segment) else self.forward(x)
@@ -343,6 +349,8 @@ def parse_model(d, ch):  # model_dict, input_channels(3)
             args.append([ch[x] for x in f])
             if isinstance(args[1], int):  # number of anchors
                 args[1] = [list(range(args[1] * 2))] * len(f)
+            if d.get('class_anchors'):  # one copy of the anchors per class (na = 3 * nc), see DetectionModel
+                args[1] = [list(a) * nc for a in args[1]]
             if m is Segment:
                 args[3] = make_divisible(args[3] * gw, 8)
                 if len(args) == 6:  # optional 5th yaml arg: proto_up (1 = masks at stride 4, 2 = stride 2)

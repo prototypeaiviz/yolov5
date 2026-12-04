@@ -14,6 +14,9 @@ Outputs in bin/Run_<timestamp>_<model_name>/:
                         tab-separated for pasting into a spreadsheet
     test/per_image.csv  per-image TP/FP/FN, IoU, precision, recall, sorted worst first
     test/worst_plots/   the plots.num_worst worst images (file name: rank, FP, FN, IoU)
+    test/pred_labels/   predicted polygons of every image (plots.save_pred_polygons): <stem>.txt in YOLO-seg format
+                        "cls x1 y1 ... xn yn conf" (normalized), and <stem>.json with the TP/FP flag of every
+                        prediction and the boxes of the labels not found (FN), for the dataset viewer
     <report.summary_csv> one row appended per run (Torch and ONNX), for comparing models
     test/val/           segment/val.py plots (masks drawn at 160x160, coarse)
     test/pred_plots/    predictions drawn at full original resolution (plots.num_images images)
@@ -443,6 +446,48 @@ def remove_cross_class_duplicates(det, iou_thres, min_gap, inside=0.7):
     return det[~drop]
 
 
+def mask_polygons(box, crop, epsilon_px):
+    """Outer contours of one cropped boolean mask, in original image pixels: list of (k, 2) int arrays."""
+    contours, _ = cv2.findContours(crop.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    out = []
+    for c in contours:
+        if epsilon_px > 0:
+            c = cv2.approxPolyDP(c, epsilon_px, True)
+        if len(c) >= 3:
+            out.append(c.reshape(-1, 2) + np.array(box[:2], dtype=np.int32))
+    return out
+
+
+def save_pred_polygons(out_dir, image_path, h, w, pred, pred_cls, pred_conf, pred_ok, gt, gt_cls, gt_found,
+                       epsilon_px, metrics):
+    """Write the predictions of one image for the dataset viewer.
+
+    <stem>.txt  YOLO-seg lines "cls x1 y1 ... xn yn conf", normalized to the image size (largest piece of each mask).
+    <stem>.json width, height, the metrics of the image, every prediction (cls, conf, tp flag, normalized points)
+                and the class + normalized box of every label not found by any prediction (FN).
+    """
+    stem = os.path.splitext(os.path.basename(str(image_path)))[0]
+    lines, preds = [], []
+    for box, crop, c, conf, ok in zip(*pred, pred_cls, pred_conf, pred_ok):
+        if not crop.size or not crop.any():
+            continue
+        polys = mask_polygons(box, crop, epsilon_px)
+        if not polys:
+            continue
+        pts = max(polys, key=lambda p: cv2.contourArea(p.astype(np.float32)))
+        norm = [[round(float(x) / w, 6), round(float(y) / h, 6)] for x, y in pts]
+        lines.append(' '.join([str(int(c))] + [f'{v:.6f}' for xy in norm for v in xy] + [f'{float(conf):.4f}']))
+        preds.append({'cls': int(c), 'conf': round(float(conf), 4), 'tp': bool(ok), 'pts': norm})
+    missed = [{'cls': int(c), 'box': [round(box[0] / w, 6), round(box[1] / h, 6), round(box[2] / w, 6),
+                                      round(box[3] / h, 6)]}
+              for box, c, found in zip(gt[0], gt_cls, gt_found) if not found]
+    with open(os.path.join(out_dir, f'{stem}.txt'), 'w') as f:
+        f.write('\n'.join(lines) + ('\n' if lines else ''))
+    with open(os.path.join(out_dir, f'{stem}.json'), 'w') as f:
+        json.dump({'image': str(image_path), 'width': w, 'height': h, **metrics,
+                   'predictions': preds, 'missed_labels': missed}, f)
+
+
 def make_mask_decoder(config):
     """Mask decoding function from pixel.mask_mode and pixel.mask_thres: (protos, coefficients, boxes, shape) -> masks
     at network input size."""
@@ -525,6 +570,13 @@ def run_pixel_and_timing(config, weights, half):
     if n_plots:
         os.makedirs(plot_dir, exist_ok=True)
 
+    # predicted polygons of every image, for the dataset viewer (plots.save_pred_polygons)
+    save_polys = bool(cfg_plots.get('save_pred_polygons', False))
+    poly_eps = float(cfg_plots.get('pred_polygon_epsilon_px', 1.0))
+    pred_label_dir = os.path.join(config.dataset.test_output, 'pred_labels')
+    if save_polys:
+        os.makedirs(pred_label_dir, exist_ok=True)
+
     px_iou, px_precision, px_recall, matched, times, per_image = [], [], [], [], [], []
     tp = fp = fn = 0
     logger.info(f'Pixel metrics and timing on {len(files)} images')
@@ -544,7 +596,11 @@ def run_pixel_and_timing(config, weights, half):
             plot_prediction(im0, pred_inst, pred_cls, pred_conf, gt_inst, gt_cls, names, cfg_plots,
                             os.path.join(plot_dir, f'{i:04d}_{os.path.splitext(os.path.basename(str(file)))[0]}.jpg'),
                             pc.match_iou, title=os.path.basename(str(file)))
-        ious, fp_i, fn_i = instance_stats(pred_cls, pred_inst, gt_cls, gt_inst, pc.match_iou)
+        ious, fp_i, fn_i, (pred_ok, gt_found) = instance_stats(pred_cls, pred_inst, gt_cls, gt_inst, pc.match_iou,
+                                                               return_flags=True)
+        if save_polys:
+            save_pred_polygons(pred_label_dir, file, h, w, pred_inst, pred_cls, pred_conf, pred_ok, gt_inst, gt_cls,
+                               gt_found, poly_eps, {'tp': len(ious), 'fp': fp_i, 'fn': fn_i})
         matched += ious
         tp += len(ious)
         fp += fp_i
@@ -617,6 +673,8 @@ def run_pixel_and_timing(config, weights, half):
         write_csv(os.path.join(worst_dir, 'worst_list.csv'), listing)
         write_xlsx(os.path.join(worst_dir, 'worst_list.xlsx'), listing, 'worst', WORST_WIDTHS)
         logger.info(f'Saved {len(listing)} worst-image plots and worst_list.csv / .xlsx to {worst_dir}')
+    if save_polys:
+        logger.info(f'Saved predicted polygons of {len(per_image)} images to {pred_label_dir}')
 
     times = np.array(times)  # (n, 4) pre, model, post, mask-to-original
     total = times[:, :3].sum(1)  # deployment total: pre + model + post
