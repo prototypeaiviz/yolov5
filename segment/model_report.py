@@ -54,6 +54,7 @@ from segment.eval_iou import instance_stats, list_images, load_gt, mean, pixel_s
 from utils.augmentations import letterbox  # noqa: E402
 from utils.dataloaders import img2label_paths  # noqa: E402
 from utils.general import check_dataset, check_img_size, non_max_suppression  # noqa: E402
+from utils.metrics import box_iou  # noqa: E402
 from utils.plots import colors  # noqa: E402
 from utils.segment.general import process_mask, process_mask_upsample  # noqa: E402
 from utils.torch_utils import select_device  # noqa: E402
@@ -290,6 +291,22 @@ def append_summary(path, row):
     write_csv(path, rows + [row])
 
 
+def remove_cross_class_duplicates(det, iou_thres, max_conf):
+    """Drop a prediction when a prediction of another class covers almost the same box with a higher confidence.
+
+    NMS works per class, so a pill predicted as product (0.9) and again as cavity (0.45) both survive. A real
+    product inside its cavity also overlaps, so only predictions below max_conf are dropped: real pairs are both
+    confident. det: (n, 6 + nm) after NMS, sorted by confidence (highest first). Returns the kept rows.
+    """
+    if not len(det) or iou_thres <= 0:
+        return det
+    iou = box_iou(det[:, :4], det[:, :4])
+    other = det[:, 5][:, None] != det[:, 5][None, :]
+    higher = torch.arange(len(det), device=det.device)[None, :] < torch.arange(len(det), device=det.device)[:, None]
+    dup = ((iou > iou_thres) & other & higher).any(1) & (det[:, 4] < max_conf)  # row i overlaps an earlier row j
+    return det[~dup]
+
+
 def make_mask_decoder(config):
     """Mask decoding function from pixel.mask_mode and pixel.mask_thres: (protos, coefficients, boxes, shape) -> masks
     at network input size."""
@@ -328,6 +345,7 @@ def run_pixel_and_timing(config, weights, half):
     pc = config.pixel
 
     decode_masks = make_mask_decoder(config)
+    dedup = pc.get('cross_class_dedup', None) or {}
 
     def infer(im0):
         """Run one image. Return (boxes, cropped masks) at original size, classes, confidences and stage times in ms:
@@ -347,6 +365,7 @@ def run_pixel_and_timing(config, weights, half):
         sync(device)
         t2 = time.perf_counter()
         det = non_max_suppression(pred, pc.conf_thres, pc.iou_nms, max_det=pc.max_det, nm=proto.shape[1])[0]
+        det = remove_cross_class_duplicates(det, dedup.get('iou', 0.0), dedup.get('max_conf', 0.0))
         masks = decode_masks(proto[0], det[:, 6:].float(), det[:, :4].float(), im.shape[2:]) if len(det) else det[:0, 0:0]
         sync(device)
         t3 = time.perf_counter()

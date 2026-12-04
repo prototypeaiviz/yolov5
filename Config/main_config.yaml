@@ -31,8 +31,16 @@ map:                 # segment/val.py settings (standard mAP evaluation)
   workers: 2          # report runs batch 1: more workers only add RAM (8 workers + report start caused the 2026-12-02 oomd kill)
 
 pixel:               # IoU / precision / recall at a fixed confidence, and timing
-  conf_thres: 0.7    # same value for every report (all results so far use 0.7)
-  iou_nms: 0.45
+  conf_thres: 0.5    # run 32 sweep 2026-12-04: 0.5 = best IoU, instance P 0.984 / R 0.935 (0.7: P 0.997 / R 0.845).
+                     # All reports before 2026-12-04 used 0.7.
+  iou_nms: 0.45      # NMS per class: a product inside its cavity is never removed by NMS
+  # After NMS: drop a prediction of one class that sits on (almost) the same box as a more confident prediction of the
+  # other class, but only when its own confidence is below max_conf. Below 0.5 the model adds a second "cavity" on
+  # pills it already called product (box IoU 0.93-0.98). Real product/cavity label pairs also reach box IoU > 0.9
+  # (0.45% of products, mostly Rhombus / ZIGLIM), so confident pairs are always kept. iou: 0 = off.
+  cross_class_dedup:
+    iou: 0.9
+    max_conf: 0.5
   match_iou: 0.5
   max_det: 1000
   # How predicted masks are built (IoU/Precision/Recall, timing, pred_plots and the val.py mask mAP):
@@ -104,9 +112,9 @@ mask_sweep:          # segment/mask_threshold_sweep.py: full report (map, pixel,
     - /home/aiviz05/Projects/yolo_final/yolov5/BISMART/v03aoigs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_nooverlap_sgd_linear_e200/weights/best.pt  # run 32, training PC
   data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_groupsplit_AOI_new/bismart_2cls_aoi_groupsplit.yaml"  # empty = dataset.data_yaml
   thresholds: [0.55]  # 0.55 = same as every other Torch report in the registry
-  # Confidence for IoU / Precision / Recall / instance TP-FP-FN (empty = pixel.conf_thres). Run 32 at 0.7: instance
-  # precision 0.997, recall 0.845 -> look for the lowest confidence that keeps precision >= 0.98.
-  conf_thresholds: [0.7, 0.6, 0.5, 0.4, 0.3, 0.25]
+  # Confidence for IoU / Precision / Recall / instance TP-FP-FN (empty = pixel.conf_thres). Sweep 2026-12-04 without
+  # cross_class_dedup: 0.5 P 0.984 R 0.935 FP 183 | 0.4 P 0.871 R 0.985 FP 1715. Now with pixel.cross_class_dedup on.
+  conf_thresholds: [0.5, 0.45, 0.4, 0.35, 0.3]
   plots: true        # true = pred_plots / worst_plots for every threshold (slow); false = no plots
 
 registry:            # segment/experiment_registry.py: one results-sheet row per training run (configuration,
