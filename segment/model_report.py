@@ -163,7 +163,7 @@ def find_duplicates(cls_ids, boxes, crops, same_cover, other_iou):
     return dup
 
 
-def plot_prediction(im0, pred, pred_cls, pred_conf, gt, gt_cls, names, cfg_plots, path, match_iou):
+def plot_prediction(im0, pred, pred_cls, pred_conf, gt, gt_cls, names, cfg_plots, path, match_iou, title=''):
     """Plot labels and predictions at the original image resolution and save as JPEG.
 
     plots.side_by_side true: left panel = labels (GT) only, right panel = predictions only, same image.
@@ -173,7 +173,8 @@ def plot_prediction(im0, pred, pred_cls, pred_conf, gt, gt_cls, names, cfg_plots
       right FP  prediction that matches no label of its class       -> plots.fp_color
       both  DUP mask on the same object as another mask (find_duplicates, plots.dup_*) -> plots.dup_color
     side_by_side false: one panel, predictions filled and labels as thin outlines.
-    A legend bar above names every color and gives the counts.
+    A legend bar above names every color and gives the counts. title (e.g. the image file name) is written in a
+    white bar on top, so a plot can be matched to its image even after renaming.
     """
     alpha = float(cfg_plots.alpha)
     thick = max(1, round(max(im0.shape[:2]) / 1000))
@@ -272,6 +273,15 @@ def plot_prediction(im0, pred, pred_cls, pred_conf, gt, gt_cls, names, cfg_plots
                           (fn_color, f'FN: missed label ({int((~gt_ok).sum())})'),
                           (dup_color, f'DUP: two predictions on one object ({int(pred_dup.sum())})')]
             canvas = np.vstack([legend(w, items, 'PREDICTIONS + LABELS'), canvas])
+    if title:  # white bar with the text, wrapped to the canvas width
+        scale, tk = 0.55 * thick, thick
+        per_line = max(20, int(canvas.shape[1] / (cv2.getTextSize('M', cv2.FONT_HERSHEY_SIMPLEX, scale, tk)[0][0] * 0.95)))
+        lines = [title[k:k + per_line] for k in range(0, len(title), per_line)]
+        lh = 24 * thick
+        bar = np.full((lh * len(lines) + 8 * thick, canvas.shape[1], 3), 255, dtype=np.uint8)
+        for k, line in enumerate(lines):
+            cv2.putText(bar, line, (8 * thick, lh * (k + 1)), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), tk, cv2.LINE_AA)
+        canvas = np.vstack([bar, canvas])
     cv2.imwrite(path, canvas)
 
 
@@ -505,7 +515,7 @@ def run_pixel_and_timing(config, weights, half):
         if i <= n_plots:
             plot_prediction(im0, pred_inst, pred_cls, pred_conf, gt_inst, gt_cls, names, cfg_plots,
                             os.path.join(plot_dir, f'{i:04d}_{os.path.splitext(os.path.basename(str(file)))[0]}.jpg'),
-                            pc.match_iou)
+                            pc.match_iou, title=os.path.basename(str(file)))
         ious, fp_i, fn_i = instance_stats(pred_cls, pred_inst, gt_cls, gt_inst, pc.match_iou)
         matched += ious
         tp += len(ious)
@@ -555,15 +565,28 @@ def run_pixel_and_timing(config, weights, half):
     if n_worst:
         worst_dir = os.path.join(config.dataset.test_output, 'worst_plots')
         os.makedirs(worst_dir, exist_ok=True)
+        # plots.worst_file_name: "image" = plot saved under the exact image file name (easy to search / copy),
+        # "ranked" = <rank>_FP<n>_FN<n>_IoU<x>_<image name>. The rank and counts are always in worst_list.csv and on
+        # the plot itself.
+        by_image = cfg_plots.get('worst_file_name', 'image') == 'image'
+        listing = []
         for r in ranked[:n_worst]:
             im0 = cv2.imread(r['Image'])
             pred_inst, pred_cls, pred_conf, _ = infer(im0)
             gt_cls_w, *gt_inst = load_gt(labels[r['Index'] - 1], *im0.shape[:2])
-            name = (f"{r['Worst rank']:03d}_FP{r['FP']}_FN{r['FN']}_IoU{r['Pixel IoU']:.3f}_"
-                    f"{os.path.splitext(os.path.basename(r['Image']))[0]}.jpg")
+            image_name = os.path.basename(r['Image'])
+            stem = os.path.splitext(image_name)[0]
+            name = f'{stem}.jpg' if by_image else f"{r['Worst rank']:03d}_FP{r['FP']}_FN{r['FN']}_IoU{r['Pixel IoU']:.3f}_{stem}.jpg"
+            title = f"#{r['Worst rank']}  FP {r['FP']}  FN {r['FN']}  IoU {r['Pixel IoU']:.3f}   {image_name}"
             plot_prediction(im0, pred_inst, pred_cls, pred_conf, gt_inst, gt_cls_w, names, cfg_plots,
-                            os.path.join(worst_dir, name), pc.match_iou)
-        logger.info(f'Saved {min(n_worst, len(ranked))} worst-image plots to {worst_dir}')
+                            os.path.join(worst_dir, name), pc.match_iou, title=title)
+            parts = stem.split('__')
+            listing.append({'Rank': r['Worst rank'], 'Image file': image_name,
+                            'Search text': '__'.join(parts[-2:]) if len(parts) > 1 else stem,
+                            'Labels': r['Labels'], 'Predictions': r['Predictions'], 'FP': r['FP'], 'FN': r['FN'],
+                            'Pixel IoU': r['Pixel IoU'], 'Plot file': name, 'Image path': r['Image']})
+        write_csv(os.path.join(worst_dir, 'worst_list.csv'), listing)
+        logger.info(f'Saved {len(listing)} worst-image plots and worst_list.csv to {worst_dir}')
 
     times = np.array(times)  # (n, 4) pre, model, post, mask-to-original
     total = times[:, :3].sum(1)  # deployment total: pre + model + post

@@ -74,6 +74,9 @@ onnx:                # segment/model_report_onnx.py only
 plots:               # segment/model_report.py prediction images at full resolution (test/pred_plots/)
   num_images: 0      # first N images of the split; 0 = no plots
   num_worst: 60      # worst N images by FP + FN, then lowest IoU (test/worst_plots); 0 = none
+  # worst_plots file names: "image" = exact image file name (search / copy it directly; the rank, FP, FN and the
+  # name are written on top of the plot and listed in worst_plots/worst_list.csv), "ranked" = 001_FP0_FN30_IoU..._<name>
+  worst_file_name: image
   alpha: 0.4         # fill opacity of predicted masks
   draw_gt: true      # draw label outlines (thin, in the class color) for comparison
   gt_color: [0, 255, 0]  # not used by model_report plots any more (labels use class_colors); kept for other tools
