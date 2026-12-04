@@ -3,23 +3,23 @@
 
 # Name used in the output folder bin/Run_<timestamp>_<model_name>.
 # Leave empty to use the training run name (the folder that contains weights/best.pt).
-model_name: "yolov5n_seg_640_nomosaic"
+model_name: "v03fullgs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_nooverlap_sgd_linear_e200"  # run 31 (FULL group split)
 
 environment:
   # "1" makes every CUDA call synchronous and inflates the timing numbers. Keep "0" for timing.
   cuda_launch_blocking: "0"
 
 model:
-  weights: "/home/aiviz05/Projects/yolo_final/yolov5/BISMART/yolov5n_seg_640_nomosaic/weights/best.pt"  # training PC
+  weights: "/home/aiviz05/Projects/yolo_final/yolov5/BISMART/v03fullgs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_nooverlap_sgd_linear_e200/weights/best.pt"  # training PC
   device: "0"        # "0" for the first GPU, "cpu" for CPU
   require_cuda: true # inspection runs on GPU: stop instead of silently running on CPU
-  imgsz: 640
-  fixed_shape: []    # [height, width], e.g. [640, 1248]: letterbox every image into this fixed rectangle
+  imgsz: 1152
+  fixed_shape: [704, 1152]   # [height, width], e.g. [640, 1248]: letterbox every image into this fixed rectangle
                      # (imgsz must be the long side); [] = normal square / minimal-rectangle behaviour
   half: false        # true = FP16 for metrics and timing (CUDA only)
 
 dataset:
-  data_yaml: "/media/aiviz05/Dati/DATA/BISMART/products_subsampled_jpg/bismart.yaml"  # training PC
+  data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_groupsplit/bismart_2cls_full_groupsplit.yaml"  # training PC
   split: "val"
   save_path: ""      # set by the script
   test_output: ""    # set by the script
