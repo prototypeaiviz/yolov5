@@ -55,8 +55,8 @@ onnx:                # segment/model_report_onnx.py only
   require_cuda: true # stop if ONNX Runtime falls back to CPU when a GPU is requested
 
 plots:               # segment/model_report.py prediction images at full resolution (test/pred_plots/)
-  num_images: 20     # first N images of the split; 0 = no plots
-  num_worst: 20      # worst N images by FP + FN, then lowest IoU (test/worst_plots); 0 = none
+  num_images: 0      # first N images of the split; 0 = no plots
+  num_worst: 60      # worst N images by FP + FN, then lowest IoU (test/worst_plots); 0 = none
   alpha: 0.4         # fill opacity of predicted masks
   draw_gt: true      # draw label outlines for comparison
   gt_color: [0, 255, 0]  # label outline color, BGR
@@ -93,13 +93,14 @@ compare_plots:       # segment/compare_plots.py: GT (left) | prediction (right) 
 
 mask_sweep:          # segment/mask_threshold_sweep.py: full report (map, pixel, plots settings above)
                      # once per model and mask threshold, one row each in mask_sweep.csv / .tsv
-  models:            # best.pt files to test; empty = model.weights
-    - /media/mostafahaggag/D/Data/Results_yolo/results_10_11/v18_yolov5_results10_11/v18_yolov5s_seg_640_nomosaic_proto2x_e200/weights/best.pt
-    - /media/mostafahaggag/D/Data/Results_yolo/results_10_11/v18_yolov5_results10_11/v18_yolov5m_seg_640_nomosaic_proto2x_e200/weights/best.pt
-    - /media/mostafahaggag/D/Data/Results_yolo/results_10_11/v18_yolov5_results10_11/v18_yolov5n_seg_640_nomosaic_proto2x_e200/weights/best.pt
-  data_yaml: "/media/mostafahaggag/D/Data/bismart/products_subsampled_jpg/bismart_laptop.yaml"  # empty = dataset.data_yaml
+  models:            # best.pt files to test; empty = model.weights (model.imgsz / fixed_shape are used for all)
+    - /home/aiviz05/Projects/yolo_final/yolov5/BISMART/v03aoigs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_nooverlap_sgd_linear_e200/weights/best.pt  # run 32, training PC
+  data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_groupsplit_AOI_new/bismart_2cls_aoi_groupsplit.yaml"  # empty = dataset.data_yaml
   thresholds: [0.55]  # 0.55 = same as every other Torch report in the registry
-  plots: false       # true = pred_plots / worst_plots for every threshold (slow); false = no plots
+  # Confidence for IoU / Precision / Recall / instance TP-FP-FN (empty = pixel.conf_thres). Run 32 at 0.7: instance
+  # precision 0.997, recall 0.845 -> look for the lowest confidence that keeps precision >= 0.98.
+  conf_thresholds: [0.7, 0.6, 0.5, 0.4, 0.3, 0.25]
+  plots: true        # true = pred_plots / worst_plots for every threshold (slow); false = no plots
 
 registry:            # segment/experiment_registry.py: one results-sheet row per training run (configuration,
                      # training time, Torch report, C++ TensorRT result_row.json) -> bin/Run_<ts>_registry/registry.xlsx
