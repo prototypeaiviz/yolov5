@@ -230,6 +230,14 @@ registry:            # segment/experiment_registry.py: one results-sheet row per
       Scope: "Product + cavity"
       Number of Classes: 2
       Dataset Version: "two_classes_v04_aoi_groupsplit"
+    bismart_2cls_full_diverse_v02.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v04_full_diverse"
+    bismart_2cls_aoi_diverse_v02.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v04_aoi_diverse"
 
 report:
   summary_csv: "bin/summary.csv"  # one row per report run (Torch and ONNX); empty = do not write
@@ -256,7 +264,7 @@ experiments:         # segment/run_experiments.py: train these one after another
   skip_done: true    # skip training when <project>/<name>/weights/best.pt already exists
   report_torch: true
   report_onnx: false
-  only: [34, 35]  # 2026-12-04: class anchors (31-33 done). Run numbers to execute (position in the list below, 1 = first); [] = all runs
+  only: [34, 35, 36, 37, 38, 39]  # 2026-12-07: class anchors. 34-37 trained (report only): new data (34 AOI, 35 FULL), old split v02 (36 AOI, 37 FULL). 38-39 train: diverse train set (38 FULL, 39 AOI). Run numbers to execute (position in the list below, 1 = first); [] = all runs
   runs:
     # 2026-11-13: experiments 1-8 defined. 2026-11-16: 9-10 added. 2026-11-19: 11-17 added. 2026-11-20: 18-20 added. 2026-11-25: 21-24 added (2 classes); only 22-24 execute (21 = overlap masks, cavity with a hole: not wanted) (7 = rconv, out of memory at batch 16).
     # COCO initialization, original LINEAR SGD; ONE change per run, not cumulative.
@@ -723,7 +731,7 @@ experiments:         # segment/run_experiments.py: train these one after another
 
     # 34. Run 32 (AOI group split) + class_anchors. Compare with run 32 directly (same data, same settings).
     - name: v04aoigs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
-      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v02_groupsplit_AOI_new/bismart_2cls_aoi_groupsplit_v02.yaml"  # training PC
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/latest/2_class_annotations_matched_to_v02_groupsplit_AOI_new/bismart_2cls_aoi_groupsplit_v02.yaml"  # training PC
       weights: yolov5s-seg.pt
       cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
       imgsz: 1152
@@ -736,7 +744,72 @@ experiments:         # segment/run_experiments.py: train these one after another
 
     # 35. Run 31 (FULL group split) + class_anchors. Compare with run 31.
     - name: v04fullgs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
-      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v02_groupsplit_full/bismart_2cls_full_groupsplit_v02.yaml"  # training PC
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/latest/2_class_annotations_matched_to_v02_groupsplit_full/bismart_2cls_full_groupsplit_v02.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # ---- 2026-12-06: class anchors on the old split v02 (data of runs 25 / 26) ----
+    # Same images and labels as runs 25 / 26 (train 2176, val 323), so class_anchors is the only difference.
+    # Old split: 265 of 323 val images are almost identical to a train image, so the val numbers are too optimistic.
+    # Compare 36 / 37 only with 26 / 25, not with the group-split runs 31-35.
+    # Both trainings finished 2026-12-07 (259.8 min and 322.7 min, batch 8), then train.py aborted at interpreter
+    # exit ("FATAL: exception not rethrown", exit code -6): weights are complete, runner_info.json is missing.
+
+    # 36. Run 26 (AOI, old split v02) + class_anchors. Compare with run 26 directly (same data, same settings).
+    - name: v02aoi_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_AOI/bismart_2cls_aoi.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 37. Run 25 (FULL, old split v02) + class_anchors. Compare with run 25.
+    - name: v02full_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01/bismart_2cls_full.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # ---- 2026-12-04: diverse train set (tools/make_diverse_subset.py, Config/make_diverse_subset.yaml) ----
+    # Train v02 without redundant images: dropped when an image already kept is the same picture (thumbnail mean abs
+    # diff < 8, median of dropped 1.4) AND has the same labels (box IoU >= 0.7); near-identical images with different
+    # labels are kept. Offline augmented copies whose original is kept are dropped (YOLOv5 augments online).
+    # Train 2167 -> 1296 images (792 duplicates, 79 augmented copies), val 322 unchanged: compare 38 with 35 directly.
+    # Report: <dataset>/diverse_report.csv. Fewer images per epoch: same 200 epochs take ~40% less time.
+    # 38. Run 35 on the diverse FULL train set.
+    - name: v04fulldiv_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v02_groupsplit_full_diverse/bismart_2cls_full_diverse_v02.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 39. Run 34 on the diverse AOI train set. Compare with 34.
+    - name: v04aoidiv_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v02_groupsplit_AOI_diverse/bismart_2cls_aoi_diverse_v02.yaml"  # training PC
       weights: yolov5s-seg.pt
       cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
       imgsz: 1152

@@ -670,6 +670,25 @@ def run(**kwargs):
     return opt
 
 
+def finish_threads(timeout=120):
+    """Wait for the daemon threads (plots of the final validation) before the interpreter exits. A daemon thread that
+    is still inside C++ code (OpenCV, matplotlib) at exit is killed by Python 3.10 and glibc aborts the process with
+    'FATAL: exception not rethrown' (exit code -6), after the training is complete. Threads still alive after
+    `timeout` seconds (e.g. a logger service) are skipped with a hard exit, exit code 0."""
+    import threading
+    deadline = time.time() + timeout
+    for t in threading.enumerate():
+        if t is not threading.current_thread() and t.daemon:
+            t.join(max(0.0, deadline - time.time()))
+    alive = [t.name for t in threading.enumerate() if t is not threading.current_thread() and t.daemon and t.is_alive()]
+    if alive:
+        LOGGER.warning(f'Daemon threads still running after {timeout} s, exit without waiting: {alive}')
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
+
+
 if __name__ == "__main__":
     opt = parse_opt()
     main(opt)
+    finish_threads()

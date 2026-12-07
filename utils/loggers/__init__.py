@@ -27,7 +27,7 @@ try:
     if pkg.parse_version(wandb.__version__) >= pkg.parse_version('0.12.2') and RANK in {0, -1}:
         try:
             wandb_login_success = wandb.login(timeout=30)
-        except wandb.errors.UsageError:  # known non-TTY terminal issue
+        except Exception:  # non-TTY terminal (UsageError), expired / invalid key (AuthenticationError), no network
             wandb_login_success = False
         if not wandb_login_success:
             wandb = None
