@@ -264,7 +264,7 @@ experiments:         # segment/run_experiments.py: train these one after another
   skip_done: true    # skip training when <project>/<name>/weights/best.pt already exists
   report_torch: true
   report_onnx: false
-  only: [34, 35, 36, 37, 38, 39]  # 2026-12-07: class anchors. 34-37 trained (report only): new data (34 AOI, 35 FULL), old split v02 (36 AOI, 37 FULL). 38-39 train: diverse train set (38 FULL, 39 AOI). Run numbers to execute (position in the list below, 1 = first); [] = all runs
+  only: [38, 39, 40, 41]  # 2026-12-07: class anchors. 34-37 trained and reported. 38-39: diverse train set. 40-41: group split before cleaning (v03). Run numbers to execute (position in the list below, 1 = first); [] = all runs
   runs:
     # 2026-11-13: experiments 1-8 defined. 2026-11-16: 9-10 added. 2026-11-19: 11-17 added. 2026-11-20: 18-20 added. 2026-11-25: 21-24 added (2 classes); only 22-24 execute (21 = overlap masks, cavity with a hole: not wanted) (7 = rconv, out of memory at batch 16).
     # COCO initialization, original LINEAR SGD; ONE change per run, not cumulative.
@@ -810,6 +810,40 @@ experiments:         # segment/run_experiments.py: train these one after another
     # 39. Run 34 on the diverse AOI train set. Compare with 34.
     - name: v04aoidiv_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
       data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v02_groupsplit_AOI_diverse/bismart_2cls_aoi_diverse_v02.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # ---- 2026-12-07: class anchors on the group split BEFORE the label cleaning of 2026-12-04 (data of runs 31 / 32) ----
+    # Question: did the cleaning of 2026-12-04 improve the model? Same group split as runs 34 / 35, labels not cleaned
+    # (train 2174, val 325; cleaned v04: train 2167, val 322). Settings identical to runs 34 / 35.
+    #   40 vs 34 and 41 vs 35 = effect of the cleaning.   40 vs 32 and 41 vs 31 = effect of class_anchors (same data).
+    # Runs 36 / 37 do NOT answer this: they use the old split (280 of the 322 v04 val images are in their train set).
+    # The val sets differ a little (325 vs 322 images, labels fixed): for the cleaning comparison also report the
+    # best.pt of 40 / 41 on the v04 val (segment/model_report.py, dataset.data_yaml = data_yaml of run 34 / 35).
+
+    # 40. Run 34 on the AOI group split before cleaning (v03). Compare with 34 (cleaning) and 32 (class_anchors).
+    - name: v03aoigs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_groupsplit_AOI_new/bismart_2cls_aoi_groupsplit.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 41. Run 35 on the FULL group split before cleaning (v03). Compare with 35 (cleaning) and 31 (class_anchors).
+    - name: v03fullgs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_groupsplit/bismart_2cls_full_groupsplit.yaml"  # training PC
       weights: yolov5s-seg.pt
       cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
       imgsz: 1152
