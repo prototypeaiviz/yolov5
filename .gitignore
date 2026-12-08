@@ -263,3 +263,4 @@ fabric.properties
 /results/
 events.out.tfevents.*
 *.xlsx
+tests/*
