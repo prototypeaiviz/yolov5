@@ -133,6 +133,24 @@ compare_plots:       # segment/compare_plots.py: GT (left) | prediction (right) 
   gap: 20            # white gap between the two panels, pixels
   gt_outline_on_pred: false # true = also draw the label outlines (green) on the prediction panel
 
+fragment_proposals:  # segment/fragment_proposals.py: small product pieces the model finds but the labels miss, for review in the dataset viewer
+  run_name: "FragmentProposals"
+  weights: "/media/mostafahaggag/D/Data/Results_yolo/7_december/clsanchor_runs_34_35_36_37_20261207/BISMART/v04fullgs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200/weights/best.onnx"  # run 35 (FULL v04), laptop; .pt works too
+  data_yaml: "/media/mostafahaggag/D/Data/bismart/2_class_annotations_matched_to_v01_groupsplit/2_class_annotations_matched_to_v05_groupsplit_full/bismart_2cls_full_groupsplit_v05_laptop.yaml"  # v05 FULL = dataset_viewer dataset.root
+  splits: ["train", "val"]
+  imgsz: 1152
+  fixed_shape: [704, 1152]   # [height, width]; must match the ONNX input
+  conf_thres: 0.25           # lower than pixel.conf_thres: every proposal is checked by hand anyway
+  iou_nms: 0.45
+  max_det: 1000
+  product_class: 0
+  cavity_class: 1
+  max_area_ratio: 0.5        # piece area <= this * median product label area of the same image
+  min_area_px: 30
+  max_label_overlap: 0.3     # skip predictions that overlap a product label by more than this fraction of their area
+  min_inside_cavity: 0.5     # keep only predictions at least this much inside a cavity label
+  polygon_epsilon_px: 1.0    # outline simplification (cv2.approxPolyDP), original image pixels
+
 mask_sweep:          # segment/mask_threshold_sweep.py: full report (map, pixel, plots settings above)
                      # once per model and mask threshold, one row each in mask_sweep.csv / .tsv
   models:            # best.pt files to test; empty = model.weights (model.imgsz / fixed_shape are used for all)
@@ -238,6 +256,25 @@ registry:            # segment/experiment_registry.py: one results-sheet row per
       Scope: "Product + cavity"
       Number of Classes: 2
       Dataset Version: "two_classes_v04_aoi_diverse"
+    # 2026-12-09: v05 = v04 after the fragment review (small product pieces labelled as product in train and val,
+    # proposals of segment/fragment_proposals.py approved in dataset_viewer). Same images and split as v04.
+    # v06 = v05 diverse train set (same 1296 train images as the v04 diverse set), val 322 unchanged.
+    bismart_2cls_full_groupsplit_v05.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v05_full_groupsplit"
+    bismart_2cls_aoi_groupsplit_v05.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v05_aoi_groupsplit"
+    bismart_2cls_full_diverse_v06.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v06_full_diverse"
+    bismart_2cls_aoi_diverse_v06.yaml:
+      Scope: "Product + cavity"
+      Number of Classes: 2
+      Dataset Version: "two_classes_v06_aoi_diverse"
 
 report:
   summary_csv: "bin/summary.csv"  # one row per report run (Torch and ONNX); empty = do not write
@@ -264,7 +301,7 @@ experiments:         # segment/run_experiments.py: train these one after another
   skip_done: true    # skip training when <project>/<name>/weights/best.pt already exists
   report_torch: true
   report_onnx: false
-  only: [38, 39, 40, 41]  # 2026-12-07: class anchors. 34-37 trained and reported. 38-39: diverse train set. 40-41: group split before cleaning (v03). Run numbers to execute (position in the list below, 1 = first); [] = all runs
+  only: [42, 43, 44, 45]  # 2026-12-09: fragment labels. 34-41 trained and reported. 42-43: v05 group split. 44-45: v06 diverse train set. Run numbers to execute (position in the list below, 1 = first); [] = all runs
   runs:
     # 2026-11-13: experiments 1-8 defined. 2026-11-16: 9-10 added. 2026-11-19: 11-17 added. 2026-11-20: 18-20 added. 2026-11-25: 21-24 added (2 classes); only 22-24 execute (21 = overlap masks, cavity with a hole: not wanted) (7 = rconv, out of memory at batch 16).
     # COCO initialization, original LINEAR SGD; ONE change per run, not cumulative.
@@ -844,6 +881,68 @@ experiments:         # segment/run_experiments.py: train these one after another
     # 41. Run 35 on the FULL group split before cleaning (v03). Compare with 35 (cleaning) and 31 (class_anchors).
     - name: v03fullgs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
       data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v01_groupsplit/bismart_2cls_full_groupsplit.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # ---- 2026-12-09: fragment labels (v05 / v06) ----
+    # v05 = v04 with small product pieces (tablet fragments next to a whole tablet) labelled as product in train AND
+    # val, so train and val follow the same rule. Before, train had ~246 labelled pieces and val almost none: the
+    # v04 models (34 / 35) predicted the pieces and the score counted them as FP (TABLET_ORANGE_TAB: +109 / +115 FP).
+    # Proposals: segment/fragment_proposals.py, each approved by hand in dataset_viewer. AOI = crops of v05 FULL,
+    # extra 25 px both directions. IMAGE-BANK-23__empty keeps 1 product per image (checked: correct).
+    # v06 = diverse train set of v05: the same 1296 train images as the v04 diverse set (38 / 39), val 322.
+    # Settings identical to runs 34 / 35. Compare 42 with 34, 43 with 35, 44 with 39, 45 with 38. The val labels
+    # changed (11644 -> 11737 objects): report 34 / 35 again on the v05 val for a same-ground-truth comparison.
+
+    # 42. Run 34 on v05 AOI (group split, fragment labels).
+    - name: v05aoigs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v05_groupsplit_AOI/bismart_2cls_aoi_groupsplit_v05.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 43. Run 35 on v05 FULL (group split, fragment labels).
+    - name: v05fullgs_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v05_groupsplit_full/bismart_2cls_full_groupsplit_v05.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 44. Run 39 on v06 AOI diverse (fragment labels).
+    - name: v06aoidiv_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v06_groupsplit_AOI_diverse/bismart_2cls_aoi_diverse_v06.yaml"  # training PC
+      weights: yolov5s-seg.pt
+      cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
+      imgsz: 1152
+      fixed_shape: [704, 1152]
+      epochs: 200
+      batch_size: 8
+      oom_batch_sizes: [6, 4]
+      hyp: Config/hyp.bismart.proto2x.mosaic.scale0p25.yaml
+      extra_args: "--mask-ratio 2 --no-overlap --optimizer SGD --seed 0 --patience 200 --save-period 50"
+
+    # 45. Run 38 on v06 FULL diverse (fragment labels).
+    - name: v06fulldiv_2cls_yolov5s_seg_704x1152_mosaic_scale0p25_proto2x_clsanchor_nooverlap_sgd_linear_e200
+      data_yaml: "/media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v06_groupsplit_full_diverse/bismart_2cls_full_diverse_v06.yaml"  # training PC
       weights: yolov5s-seg.pt
       cfg: models/segment/yolov5s-seg-proto2x-clsanchor.yaml
       imgsz: 1152

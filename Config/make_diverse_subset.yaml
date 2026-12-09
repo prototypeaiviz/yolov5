@@ -1,0 +1,56 @@
+# Config for tools/make_diverse_subset.py
+# Makes a smaller copy of a dataset in which train has no redundant images: an image is dropped only when an image
+# already kept looks the same (pixel difference of grayscale thumbnails) AND has the same labels. Near-identical
+# images whose labels differ (same blister, other cavities filled) are all kept: they teach product vs empty cavity.
+# Val is copied unchanged, so results stay comparable with runs trained on the source dataset.
+# Source datasets are only read. Output images are hard links, labels are copies (as in make_group_split.py).
+
+model_name: MakeDiverseSubset
+
+dataset:
+  # Datasets that get the same selection, matched by file stem. The first one is used to compare the images
+  # (full images); the others (e.g. the AOI crops of the same images) just follow it.
+  roots:
+    - /media/mostafahaggag/D/Data/bismart/2_class_annotations_matched_to_v01_groupsplit/2_class_annotations_matched_to_v05_groupsplit_full
+    - /media/mostafahaggag/D/Data/bismart/2_class_annotations_matched_to_v01_groupsplit/2_class_annotations_matched_to_v05_groupsplit_AOI
+  # Output folder for each root, same order (must not exist yet)
+  output_roots:
+    - /media/mostafahaggag/D/Data/bismart/2_class_annotations_matched_to_v01_groupsplit/2_class_annotations_matched_to_v06_groupsplit_full_diverse
+    - /media/mostafahaggag/D/Data/bismart/2_class_annotations_matched_to_v01_groupsplit/2_class_annotations_matched_to_v06_groupsplit_AOI_diverse
+  images_dir: images
+  labels_dir: labels
+  label_mode: copy              # copy or hardlink (copy: editing a label in the output never changes the source)
+  splits: [train, val]          # splits written to the output
+  dedup_splits: [train]         # splits that are thinned; the others are copied whole
+
+  # Data yamls written in each output folder: <yaml_stem>.yaml (training PC path) and <yaml_stem>_laptop.yaml
+  yaml_stems: [bismart_2cls_full_diverse_v06, bismart_2cls_aoi_diverse_v06]
+  pc_roots:
+    - /media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v06_groupsplit_full_diverse
+    - /media/aiviz05/Dati/DATA/BISMART/2_class_annotations_matched_to_v06_groupsplit_AOI_diverse
+  class_names: [product, cavity]
+
+  save_path: ""  # set at runtime
+
+duplicates:
+  thumb_width: 512          # images are compared as grayscale thumbnails of this width
+  candidates: 40            # per image, check this many most similar kept images (32x32 correlation) by pixel difference
+  max_mean_abs_diff: 8.0    # same picture when mean abs difference (0-255) of thumbnails is below this (make_group_split: JPEG noise ~3)
+  label_iou: 0.7            # same labels = same number of objects per class and every box matches one box of the
+                            # other image (same class) with IoU >= label_iou
+
+augmented_copies:
+  # Offline augmented copies ("..._aug", "..._augmented_product", "_vflip", "_translate"...) are moved/flipped, so the
+  # pixel test does not see them as duplicates. YOLOv5 augments online anyway (mosaic, flip, scale, HSV).
+  drop: true                # true = drop a copy when its original (stem without the suffix) is kept in the same split
+  # Regex substitutions (applied in order, repeated until nothing changes) that turn a copy's stem into its original stem
+  original_rules:
+    - ['(_aug(mented)?|_product)+(_\d+)?$', '']
+    - ['(_rot\d*|_noise|_[vh]flip|_translate|_contrast|_bright|_dark)+$', '']
+
+family:
+  # Optional cap per name family (dataset_viewer name_family: dataset / acquisition from the file name), on top of
+  # the deduplication. 0 = no cap. When a family has more kept images than this, the most different ones are kept
+  # (farthest-point sampling on the 32x32 thumbnails).
+  max_per_family: 0
+  viewer_dir: /media/mostafahaggag/D/Projects_ubuntu/bismart-production-python/Localization/dataset_viewer
